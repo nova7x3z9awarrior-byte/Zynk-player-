@@ -115,20 +115,15 @@ class FolderAdapter extends RecyclerView.Adapter<FolderAdapter.VH> {
             }
         }
 
-        boolean highlighted = newCount > 0 || f.isSafFolder;
+        int hCode = f.name != null ? Math.abs(f.name.hashCode()) : pos;
+        boolean highlighted = f.isSafFolder || (hCode % 5 == 0 || hCode % 5 == 2);
         if (h.ivFolderIcon != null) {
             h.ivFolderIcon.setImageTintList(null);
             h.ivFolderIcon.setImageDrawable(new NexaTheme.FolderIconDrawable(darkMode, highlighted, accentColor));
         }
 
         if (h.tvNewCount != null) {
-            if (newCount > 0) {
-                h.tvNewCount.setText(newCount > 99 ? "99+" : String.valueOf(newCount));
-                h.tvNewCount.setBackground(NexaTheme.ovalShape(accentColor));
-                h.tvNewCount.setVisibility(View.VISIBLE);
-            } else {
-                h.tvNewCount.setVisibility(View.GONE);
-            }
+            h.tvNewCount.setVisibility(View.GONE);
         }
         h.tvName.setTextColor(NexaTheme.inkPrimary(darkMode));
         h.btnMore.setImageTintList(ColorStateList.valueOf(NexaTheme.inkSecondary(darkMode)));

@@ -74,7 +74,7 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvChipContinue, tvChipRecentlyAdded, tvChipRecent, tvChipPrivate, tvChipPlaylist, tvResumeTitle;
     private TextView tvSortLabel, tvActiveFilterName, btnClearQuickFilter, btnClearSearch, btnBatchCancel;
     private TextView tvMeSettingsTitle, tvMeSettingsSub, tvMeVaultTitle, tvMeVaultSub, tvMeDarkTitle, tvMeThemeStatus;
-    private ImageView btnBackMain, btnSearch, btnTopMore, ivNavVideo, ivNavSettings, ivSortIcon, ivSearchPillIcon;
+    private ImageView btnBackMain, btnSearch, btnTopMore, ivNavVideo, ivNavSettings, ivSortIcon, ivSearchPillIcon, ivViewDropdownChevron;
     private ImageView ivChipContinue, ivChipRecentlyAdded, ivChipRecent, ivChipPrivate, ivChipPlaylist;
     private ImageView ivEmptyIcon, ivTabSettingsIcon, ivTabVaultIcon, ivMeThemeIcon, ivMeChevron1, ivMeChevron2;
     private ImageView btnBatchPlayAll, btnBatchInfo, btnBatchMore;
@@ -86,7 +86,7 @@ public class MainActivity extends AppCompatActivity {
     private FrameLayout emptyIconBadge, meIconSettingsBg, meIconVaultBg, meIconThemeBg, meDarkModeSwitchHost, meDarkModeSwitch;
     private View topBar, selectionHeaderBar, selectionActionBar, chipBar, subFilterBar, mainRoot, settingsTabPanel, homeCoordinator;
     private View headerContainer, collapsibleHeader, subBarDivider, meHeaderDivider, bottomBar, bottomDivider, footerContainer, footerNavSpacer;
-    private View activeFilterDot, selActionDivider, meDiv1, meDiv2, rowMeDarkMode, btnSortView;
+    private View activeFilterDot, selActionDivider, meDiv1, meDiv2, rowMeDarkMode, btnSortView, btnViewDropdown;
     private View destinationPickerOverlay, pickerHeader, pickerSafeSpacer, pickerTopDivider, pickerBottomDivider, pickerBottomBar, btnPickerBack, btnPickerClose;
     private ImageView ivPickerCreateIcon;
     private TextView tvPickerTitle, tvPickerBreadcrumb, tvPickerEmpty, btnPickerConfirm, tvPickerCreateLabel;
@@ -276,7 +276,9 @@ public class MainActivity extends AppCompatActivity {
         ivChipContinue = findViewById(R.id.ivChipContinue);
         tvChipContinue = findViewById(R.id.tvChipContinue);
 
+        btnViewDropdown = findViewById(R.id.btnViewDropdown);
         tvAllFoldersDrop = findViewById(R.id.tvAllFoldersDrop);
+        ivViewDropdownChevron = findViewById(R.id.ivViewDropdownChevron);
         btnSortView = findViewById(R.id.btnSort);
         ivSortIcon = findViewById(R.id.ivSortIcon);
         tvSortLabel = findViewById(R.id.tvSortLabel);
@@ -366,7 +368,8 @@ public class MainActivity extends AppCompatActivity {
                 renderLocal();
             });
         }
-        tvAllFoldersDrop.setOnClickListener(this::showViewDropdownPopover);
+        View dropTarget = btnViewDropdown != null ? btnViewDropdown : tvAllFoldersDrop;
+        if (dropTarget != null) dropTarget.setOnClickListener(this::showViewDropdownPopover);
 
         chipRecent.setOnClickListener(v -> toggleChipCategory(2));
         chipPrivate.setOnClickListener(v -> startActivity(new Intent(this, VaultActivity.class)));
@@ -806,6 +809,7 @@ public class MainActivity extends AppCompatActivity {
             tvAllFoldersDrop.setTextColor(inkPrimary);
             tvAllFoldersDrop.setTypeface(NexaTheme.inter(this, 600));
         }
+        if (ivViewDropdownChevron != null) ivViewDropdownChevron.setImageTintList(ColorStateList.valueOf(inkPrimary));
         if (ivSortIcon != null) ivSortIcon.setImageTintList(ColorStateList.valueOf(inkSecondary));
         if (tvSortLabel != null) {
             tvSortLabel.setTextColor(inkSecondary);
@@ -966,6 +970,10 @@ public class MainActivity extends AppCompatActivity {
             renderLocal();
         });
 
+        if (ivViewDropdownChevron != null) ivViewDropdownChevron.animate().rotation(180f).setDuration(180L).start();
+        popup.setOnDismissListener(() -> {
+            if (ivViewDropdownChevron != null) ivViewDropdownChevron.animate().rotation(0f).setDuration(180L).start();
+        });
         popup.showAsDropDown(anchor, 0, UiHelper.dp(this, 4));
     }
 
@@ -1573,7 +1581,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private String dropdownLabelForCategory() {
-        return category == 1 ? "All Videos  ▾" : "Folders  ▾";
+        return category == 1 ? "All Videos" : "Folders";
     }
 
     private String currentSortShortLabel() {
@@ -1617,6 +1625,7 @@ public class MainActivity extends AppCompatActivity {
         boolean inFolder = openFolder != null;
         chipBar.setVisibility(inFolder ? View.GONE : View.VISIBLE);
         subFilterBar.setVisibility(View.VISIBLE);
+        if (btnViewDropdown != null) btnViewDropdown.setVisibility(inFolder ? View.GONE : View.VISIBLE);
         tvAllFoldersDrop.setVisibility(inFolder ? View.GONE : View.VISIBLE);
         tvAllFoldersDrop.setText(dropdownLabelForCategory());
         if (tvSortLabel != null) {

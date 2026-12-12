@@ -578,27 +578,27 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
             lastLeftInset = sys.left;
             lastRightInset = sys.right;
 
+            int lPad = sys.left > 0 ? sys.left + UiHelper.dp(this, 6) : UiHelper.dp(this, 14);
+            int rPad = sys.right > 0 ? sys.right + UiHelper.dp(this, 4) : UiHelper.dp(this, 14);
             if (topArea != null) {
-                int hPad = UiHelper.dp(this, 20);
-                topArea.setPadding(sys.left + hPad, Math.max(UiHelper.dp(this, 10), sys.top + UiHelper.dp(this, 4)), sys.right + hPad, UiHelper.dp(this, 6));
+                topArea.setPadding(lPad, Math.max(UiHelper.dp(this, 10), sys.top + UiHelper.dp(this, 4)), rPad, UiHelper.dp(this, 4));
             }
-            int lockMarginStart = sys.left + UiHelper.dp(this, 20);
-            int lockMarginBottom = sys.bottom + UiHelper.dp(this, 14);
+            int lockMarginStart = lPad;
+            int lockMarginBottom = sys.bottom + UiHelper.dp(this, 4);
             if (bottomControls != null) {
-                int hPad = UiHelper.dp(this, 20);
                 int bPad = lockMarginBottom + getResources().getDimensionPixelSize(R.dimen.player_bottom_controls_padding_bottom);
-                bottomControls.setPadding(sys.left + hPad, 0, sys.right + hPad, bPad);
+                bottomControls.setPadding(lPad, 0, rPad, bPad);
             }
             if (btnUnlock != null && btnUnlock.getLayoutParams() instanceof RelativeLayout.LayoutParams) {
                 RelativeLayout.LayoutParams ulp = (RelativeLayout.LayoutParams) btnUnlock.getLayoutParams();
                 ulp.setMarginStart(lockMarginStart);
-                ulp.bottomMargin = lockMarginBottom;
+                ulp.bottomMargin = Math.max(UiHelper.dp(this, 14), lockMarginBottom + UiHelper.dp(this, 8));
                 btnUnlock.setLayoutParams(ulp);
             }
             if (btnStartOver != null && btnStartOver.getLayoutParams() instanceof RelativeLayout.LayoutParams) {
                 RelativeLayout.LayoutParams slp = (RelativeLayout.LayoutParams) btnStartOver.getLayoutParams();
-                slp.setMarginStart(sys.left + UiHelper.dp(this, 16));
-                slp.bottomMargin = sys.bottom + UiHelper.dp(this, 24);
+                slp.setMarginStart(lPad);
+                slp.bottomMargin = sys.bottom + UiHelper.dp(this, 18);
                 btnStartOver.setLayoutParams(slp);
             }
             if (topHudPill != null) {

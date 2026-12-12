@@ -252,9 +252,9 @@
             android:clipChildren="false"
             android:clipToPadding="false"
             android:orientation="vertical"
-            android:paddingHorizontal="20dp"
-            android:paddingTop="12dp"
-            android:paddingBottom="6dp">
+            android:paddingHorizontal="14dp"
+            android:paddingTop="10dp"
+            android:paddingBottom="4dp">
 
             <LinearLayout
                 android:id="@+id/topTitleRow"
@@ -398,7 +398,7 @@
             android:clipChildren="false"
             android:clipToPadding="false"
             android:orientation="vertical"
-            android:paddingHorizontal="20dp"
+            android:paddingHorizontal="14dp"
             android:paddingBottom="@dimen/player_bottom_controls_padding_bottom">
 
             <!-- Right-Aligned Utility Icons Row -->
@@ -410,7 +410,7 @@
                 android:layout_marginBottom="10dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingEnd="2dp">
+                android:paddingEnd="0dp">
 
                 <ImageView
                     android:id="@+id/btnFloatAudio"
@@ -515,16 +515,16 @@
                 android:id="@+id/seekBarRow"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="2dp">
+                android:layout_marginBottom="0dp">
 
                 <SeekBar
                     android:id="@+id/seekBar"
                     android:layout_width="match_parent"
-                    android:layout_height="24dp"
+                    android:layout_height="20dp"
                     android:maxHeight="5dp"
-                    android:minHeight="24dp"
-                    android:paddingStart="6dp"
-                    android:paddingEnd="6dp"
+                    android:minHeight="20dp"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
                     android:progressDrawable="@drawable/seek_progress"
                     android:splitTrack="false"
                     android:thumb="@drawable/seek_thumb"
@@ -536,7 +536,7 @@
                 android:id="@+id/timeRow"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="4dp"
+                android:layout_marginBottom="0dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingHorizontal="2dp">
@@ -549,8 +549,7 @@
                     android:focusable="true"
                     android:fontFamily="@font/inter"
                     android:fontFeatureSettings="tnum"
-                    android:minHeight="22dp"
-                    android:paddingHorizontal="4dp"
+                    android:paddingHorizontal="2dp"
                     android:shadowColor="#CC000000"
                     android:shadowRadius="4"
                     android:text="00:00"
@@ -571,8 +570,7 @@
                     android:fontFamily="@font/inter"
                     android:fontFeatureSettings="tnum"
                     android:gravity="end"
-                    android:minHeight="22dp"
-                    android:paddingHorizontal="4dp"
+                    android:paddingHorizontal="2dp"
                     android:shadowColor="#CC000000"
                     android:shadowRadius="4"
                     android:text="-00:00"
@@ -587,9 +585,9 @@
                 android:layout_height="wrap_content"
                 android:clipChildren="false"
                 android:clipToPadding="false"
-                android:paddingHorizontal="10dp"
-                android:paddingTop="2dp"
-                android:paddingBottom="4dp">
+                android:paddingHorizontal="2dp"
+                android:paddingTop="0dp"
+                android:paddingBottom="2dp">
 
                 <ImageView
                     android:id="@+id/btnLockScreen"

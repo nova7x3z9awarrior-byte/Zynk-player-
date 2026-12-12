@@ -410,17 +410,35 @@
                     android:orientation="horizontal"
                     android:paddingHorizontal="20dp">
 
-                    <TextView
-                        android:id="@+id/tvAllFoldersDrop"
+                    <LinearLayout
+                        android:id="@+id/btnViewDropdown"
                         android:layout_width="wrap_content"
                         android:layout_height="match_parent"
                         android:background="?attr/selectableItemBackgroundBorderless"
-                        android:fontFamily="@font/inter"
+                        android:clickable="true"
+                        android:focusable="true"
                         android:gravity="center_vertical"
-                        android:paddingEnd="10dp"
-                        android:text="Folders  ▾"
-                        android:textColor="@color/nexa_text_primary"
-                        android:textSize="14sp" />
+                        android:orientation="horizontal"
+                        android:paddingEnd="10dp">
+
+                        <TextView
+                            android:id="@+id/tvAllFoldersDrop"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="@font/inter"
+                            android:text="Folders"
+                            android:textColor="@color/nexa_text_primary"
+                            android:textSize="14sp" />
+
+                        <ImageView
+                            android:id="@+id/ivViewDropdownChevron"
+                            android:layout_width="15dp"
+                            android:layout_height="15dp"
+                            android:layout_marginStart="6dp"
+                            android:contentDescription="@null"
+                            android:src="@drawable/ic_chevron_down_html"
+                            app:tint="@color/nexa_text_primary" />
+                    </LinearLayout>
 
                     <TextView
                         android:id="@+id/tvCountSummary"
@@ -978,12 +996,12 @@
 
             <LinearLayout
                 android:id="@+id/navVideoTab"
-                android:layout_width="0dp"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
                 android:gravity="center"
                 android:orientation="vertical"
-                android:paddingVertical="2dp">
+                android:paddingHorizontal="20dp"
+                android:paddingVertical="4dp">
 
                 <ImageView
                     android:id="@+id/ivNavVideo"
@@ -1005,14 +1023,19 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
+            <Space
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
             <LinearLayout
                 android:id="@+id/navSettingsTab"
-                android:layout_width="0dp"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
                 android:gravity="center"
                 android:orientation="vertical"
-                android:paddingVertical="2dp">
+                android:paddingHorizontal="20dp"
+                android:paddingVertical="4dp">
 
                 <ImageView
                     android:id="@+id/ivNavSettings"
