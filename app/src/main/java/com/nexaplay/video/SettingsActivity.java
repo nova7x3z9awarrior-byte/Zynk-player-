@@ -1,0 +1,602 @@
+package com.nexaplay.video;
+
+import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.DocumentsContract;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.DrawableRes;
+import androidx.annotation.Nullable;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.biometric.BiometricManager;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import java.util.ArrayList;
+
+public class SettingsActivity extends AppCompatActivity {
+    private PrefsManager prefs;
+    private View settingsRoot;
+    private View settingsDivider;
+    private View searchSettingsPillBox;
+    private View tvSettingsEmpty;
+    private ImageView btnSettingsBack, ivSettingsSearchIcon, btnClearSettingsSearch;
+    private TextView tvSettingsTitle, btnResetSettings, tvSettingsEmptyTitle, tvSettingsEmptySub;
+    private EditText etSearchSettings;
+    private ScrollView settingsScrollView;
+    private LinearLayout container;
+    private LinearLayout currentSectionList;
+    private final ArrayList<SectionHolder> sections = new ArrayList<>();
+    private String currentQuery = "";
+
+    private static final class SectionHolder {
+        final TextView header;
+        final LinearLayout list;
+        final ArrayList<View> items = new ArrayList<>();
+        SectionHolder(TextView header, LinearLayout list) {
+            this.header = header;
+            this.list = list;
+        }
+    }
+
+    private final ActivityResultLauncher<Uri> safFolderLauncher =
+            registerForActivityResult(new ActivityResultContracts.OpenDocumentTree(), uri -> {
+                if (uri == null) return;
+                try {
+                    getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                } catch (Exception ignored) {}
+                String name = resolveTreeDisplayName(uri);
+                prefs.addSafFolder(uri.toString(), name);
+                MainActivity.markLibraryDirty();
+                buildRows();
+                Toast.makeText(this, "Added folder: " + name, Toast.LENGTH_SHORT).show();
+            });
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        setContentView(R.layout.activity_settings);
+
+        prefs = new PrefsManager(this);
+        settingsRoot = findViewById(R.id.settingsRoot);
+        settingsDivider = findViewById(R.id.settingsDivider);
+        searchSettingsPillBox = findViewById(R.id.searchSettingsPillBox);
+        btnSettingsBack = findViewById(R.id.btnSettingsBack);
+        ivSettingsSearchIcon = findViewById(R.id.ivSettingsSearchIcon);
+        btnClearSettingsSearch = findViewById(R.id.btnClearSettingsSearch);
+        tvSettingsTitle = findViewById(R.id.tvSettingsTitle);
+        btnResetSettings = findViewById(R.id.btnResetSettings);
+        etSearchSettings = findViewById(R.id.etSearchSettings);
+        settingsScrollView = findViewById(R.id.settingsScrollView);
+        container = findViewById(R.id.settingsContainer);
+        tvSettingsEmpty = findViewById(R.id.tvSettingsEmpty);
+        tvSettingsEmptyTitle = findViewById(R.id.tvSettingsEmptyTitle);
+        tvSettingsEmptySub = findViewById(R.id.tvSettingsEmptySub);
+
+        ViewCompat.setOnApplyWindowInsetsListener(settingsRoot, (v, insets) -> {
+            Insets sys = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            v.setPadding(sys.left, sys.top, sys.right, sys.bottom);
+            return insets;
+        });
+
+        btnSettingsBack.setOnClickListener(v -> finish());
+        btnResetSettings.setOnClickListener(v -> UiHelper.showDialog(UiHelper.dialogBuilder(this)
+                .setTitle("Reset Settings")
+                .setMessage("Restore all preferences to defaults?")
+                .setPositiveButton("Reset", (d, w) -> {
+                    prefs.resetAll();
+                    MainActivity.markLibraryDirty();
+                    applyThemeSurface();
+                    buildRows();
+                    Toast.makeText(this, "Settings reset to defaults", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)));
+
+        btnClearSettingsSearch.setOnClickListener(v -> {
+            etSearchSettings.setText("");
+            etSearchSettings.requestFocus();
+        });
+
+        etSearchSettings.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                currentQuery = s == null ? "" : s.toString();
+                btnClearSettingsSearch.setVisibility(currentQuery.isEmpty() ? View.GONE : View.VISIBLE);
+                filterSettings(currentQuery);
+            }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+
+        applyThemeSurface();
+        buildRows();
+    }
+
+    private void applyThemeSurface() {
+        boolean dark = prefs.isDarkMode();
+        int accent = prefs.getAccentColor();
+        int bg = NexaTheme.bgPlain(dark);
+
+        NexaTheme.applySystemBars(this, dark, bg, bg);
+        settingsRoot.setBackgroundColor(bg);
+        settingsDivider.setBackgroundColor(NexaTheme.lineSubtle(dark));
+
+        btnSettingsBack.setImageTintList(ColorStateList.valueOf(NexaTheme.inkPrimary(dark)));
+        tvSettingsTitle.setTextColor(NexaTheme.inkPrimary(dark));
+        tvSettingsTitle.setTypeface(NexaTheme.inter(this, 700));
+        btnResetSettings.setTextColor(accent);
+        btnResetSettings.setTypeface(NexaTheme.inter(this, 600));
+
+        searchSettingsPillBox.setBackground(NexaTheme.roundedShape(NexaTheme.pillBg(dark), UiHelper.dp(this, 16)));
+        ivSettingsSearchIcon.setImageTintList(ColorStateList.valueOf(NexaTheme.inkSecondary(dark)));
+        etSearchSettings.setTextColor(NexaTheme.inkPrimary(dark));
+        etSearchSettings.setHintTextColor(NexaTheme.inkSecondary(dark));
+        etSearchSettings.setTypeface(NexaTheme.inter(this, 400));
+
+        btnClearSettingsSearch.setBackground(NexaTheme.ovalShape(NexaTheme.surfaceElevated(dark)));
+        btnClearSettingsSearch.setImageTintList(ColorStateList.valueOf(NexaTheme.inkPrimary(dark)));
+
+        tvSettingsEmptyTitle.setTextColor(NexaTheme.inkPrimary(dark));
+        tvSettingsEmptyTitle.setTypeface(NexaTheme.inter(this, 600));
+        tvSettingsEmptySub.setTextColor(NexaTheme.inkSecondary(dark));
+        tvSettingsEmptySub.setTypeface(NexaTheme.inter(this, 400));
+    }
+
+    private void rebuildPreservingScroll() {
+        int scrollY = settingsScrollView != null ? settingsScrollView.getScrollY() : 0;
+        applyThemeSurface();
+        buildRows();
+        if (settingsScrollView != null) {
+            settingsScrollView.post(() -> settingsScrollView.scrollTo(0, scrollY));
+        }
+    }
+
+    private void filterSettings(String rawQuery) {
+        String q = rawQuery == null ? "" : rawQuery.toLowerCase().trim();
+        int visibleCount = 0;
+        for (SectionHolder sec : sections) {
+            int secMatches = 0;
+            String secTitle = sec.header.getText() != null ? sec.header.getText().toString().toLowerCase() : "";
+            boolean secMatchesQuery = !q.isEmpty() && secTitle.contains(q);
+            for (View child : sec.items) {
+                Object tagObj = child.getTag();
+                String tag = tagObj != null ? tagObj.toString().toLowerCase() : "";
+                boolean match = q.isEmpty() || secMatchesQuery || tag.contains(q);
+                child.setVisibility(match ? View.VISIBLE : View.GONE);
+                if (match) {
+                    secMatches++;
+                    visibleCount++;
+                }
+            }
+            // Show/hide hairline dividers cleanly between visible rows
+            boolean seenVisible = false;
+            for (int i = 0; i < sec.list.getChildCount(); i++) {
+                View v = sec.list.getChildAt(i);
+                if (Boolean.TRUE.equals(v.getTag())) {
+                    // divider view; check if next row is visible
+                    View nextRow = (i + 1 < sec.list.getChildCount()) ? sec.list.getChildAt(i + 1) : null;
+                    boolean showDiv = seenVisible && nextRow != null && nextRow.getVisibility() == View.VISIBLE;
+                    v.setVisibility(showDiv ? View.VISIBLE : View.GONE);
+                } else if (v.getVisibility() == View.VISIBLE) {
+                    seenVisible = true;
+                }
+            }
+            boolean showSec = secMatches > 0;
+            sec.header.setVisibility(showSec ? View.VISIBLE : View.GONE);
+            sec.list.setVisibility(showSec ? View.VISIBLE : View.GONE);
+        }
+        tvSettingsEmpty.setVisibility(visibleCount == 0 ? View.VISIBLE : View.GONE);
+    }
+
+    private void buildRows() {
+        container.removeAllViews();
+        sections.clear();
+        currentSectionList = null;
+
+        addH("Playback");
+        addS(R.drawable.ic_headphone, "Background audio", "Keep playing audio when minimized", prefs.isBgAudioDefault(), v -> prefs.raw().edit().putBoolean("bg_audio", v).apply());
+        addS(R.drawable.ic_next, "Auto-play next video", "Automatically start next item in folder", prefs.isAutoNext(), v -> prefs.raw().edit().putBoolean("auto_next", v).apply());
+        addC(R.drawable.ic_touch_outline, "Double-tap to seek", new String[]{"5s", "10s", "15s", "20s", "30s", "60s"}, idx(new int[]{5, 10, 15, 20, 30, 60}, prefs.getSeekSec()), i -> prefs.raw().edit().putInt("seek_sec", new int[]{5, 10, 15, 20, 30, 60}[i]).apply());
+        addC(R.drawable.ic_play_circle_outline, "Resume playback", new String[]{"Ask every time", "Always resume playback", "Always start over"}, prefs.getResumeBehavior(), i -> prefs.setResumeBehavior(i));
+        String[] speedOpts = {"0.75x", "1.0x (Default)", "1.25x", "1.5x", "2.0x"};
+        float[] speedVals = {0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
+        int speedIdx = 1;
+        for (int i = 0; i < speedVals.length; i++) if (Math.abs(speedVals[i] - prefs.getDefaultSpeed()) < 0.05f) { speedIdx = i; break; }
+        addC(R.drawable.ic_speed, "Default playback speed", speedOpts, speedIdx, i -> prefs.setDefaultSpeed(speedVals[i]));
+        addS(R.drawable.ic_speed, "Pitch preservation", "Keep natural voice tone when changing speed", prefs.isPitchPreserveSpeed(), v -> prefs.raw().edit().putBoolean("pitch_preserve", v).apply());
+
+        addH("Display & Interface");
+        addS(R.drawable.ic_moon, "Dark Mode", "Switch between plain dark & light surfaces", prefs.isDarkMode(), v -> {
+            prefs.setDarkMode(v);
+            rebuildPreservingScroll();
+        });
+        addC(R.drawable.ic_customize, "Accent Color", PrefsManager.ACCENT_NAMES, prefs.getAccentIndex(), i -> {
+            prefs.setAccentIndex(i);
+            rebuildPreservingScroll();
+        });
+        addC(R.drawable.ic_rotate, "Screen orientation", new String[]{"Auto (Match Video)", "Landscape", "Portrait", "System Sensor"}, prefs.getOrientationMode(), i -> prefs.raw().edit().putInt("orient_mode", i).apply());
+        addS(R.drawable.ic_play_circle_outline, "Show floating play button", "Tap the quick play button to resume last video", prefs.isShowResumeFab(), v -> prefs.raw().edit().putBoolean("show_resume_fab", v).apply());
+        addS(R.drawable.ic_eye_outline, "Detailed video badges", "Show NEW, SRT, 4K, Completed & progress", prefs.isShowVideoBadges(), v -> prefs.raw().edit().putBoolean("show_video_badges", v).apply());
+        addS(R.drawable.ic_history, "Show remaining time", "Display -00:00 instead of total duration", prefs.isShowRemainingTime(), v -> prefs.raw().edit().putBoolean("show_rem_time", v).apply());
+        addS(R.drawable.ic_history, "Show clock with controls", "Display current clock in player HUD", prefs.isShowPlayerClock(), v -> prefs.raw().edit().putBoolean("show_player_clock", v).apply());
+
+        addH("Subtitles");
+        String[] langCodes = {"", "en", "ur", "hi", "ar", "ja", "es"};
+        String[] langLabels = {"No language preference", "English (en)", "Urdu (ur)", "Hindi (hi)", "Arabic (ar)", "Japanese (ja)", "Spanish (es)"};
+        addS(R.drawable.ic_sub, "Auto-load subtitles", "Match .srt / .ass / .vtt files in folder", prefs.isSubAutoLoad(), v -> prefs.raw().edit().putBoolean("sub_auto", v).apply());
+        int sLangIdx = 0;
+        for (int i = 0; i < langCodes.length; i++) if (langCodes[i].equals(prefs.getPreferredSubLang())) { sLangIdx = i; break; }
+        addC(R.drawable.ic_globe_outline, "Preferred subtitle language", langLabels, sLangIdx, i -> prefs.setPreferredSubLang(langCodes[i]));
+        addC(R.drawable.ic_sub, "Subtitle font", new String[]{"Roboto", "Outfit", "Plus Jakarta Sans", "System Sans"}, prefs.getSubFont(), i -> prefs.setSubFont(i));
+        int[] subSizeVals = {14, 20, 26, 32, 38, 44};
+        String[] subSizeLabels = {"14sp", "20sp (Default)", "26sp", "32sp", "38sp", "44sp"};
+        addC(R.drawable.ic_sub, "Subtitle font size", subSizeLabels, idx(subSizeVals, prefs.getSubSize()), i -> prefs.setSubSize(subSizeVals[i]));
+        int[] subColors = {0xFFFFFF, 0xFACC15, 0x38BDF8, 0x4ADE80};
+        String[] subColorNames = {"White", "Yellow", "Cyan", "Green"};
+        addC(R.drawable.ic_sub, "Subtitle color", subColorNames, idx(subColors, prefs.getSubColor()), i -> prefs.setSubColor(subColors[i]));
+        int[] bgOps = {0, 110, 180, 235};
+        addC(R.drawable.ic_sub, "Subtitle background box", new String[]{"Off", "Light", "Medium", "Strong"}, idx(bgOps, prefs.getSubBgOpacity()), i -> prefs.setSubBgOpacity(bgOps[i]));
+        addC(R.drawable.ic_sub, "Subtitle outline thickness", new String[]{"None", "Thin", "Medium", "Thick"}, Math.min(3, prefs.getSubOutlineThickness()), i -> prefs.setSubOutlineThickness(i));
+        addS(R.drawable.ic_sub, "Subtitle drop shadow", "Render dark shadow behind text", prefs.isSubShadowEnabled(), v -> prefs.setSubShadowEnabled(v));
+        addS(R.drawable.ic_sub, "Bold subtitle text", "Use bold weight for subtitle font", prefs.isSubBold(), v -> prefs.setSubBold(v));
+        String[] subEncs = {"UTF-8", "ISO-8859-1", "Windows-1256"};
+        int subEncIdx = 0;
+        String curEnc = prefs.getSubEncoding();
+        for (int i = 0; i < subEncs.length; i++) if (subEncs[i].equals(curEnc)) { subEncIdx = i; break; }
+        addC(R.drawable.ic_sub, "Subtitle encoding", subEncs, subEncIdx, i -> prefs.raw().edit().putString("sub_enc", subEncs[i]).apply());
+
+        addH("Audio & Decoder");
+        addC(R.drawable.ic_decoder, "Default decoder", new String[]{"Auto (HW for HD/10-bit HEVC)", "HW (Hardware MediaCodec)", "HW+ (Strict Hardware)", "SW (Software)"}, prefs.getDecoderMode(), i -> prefs.setDecoderMode(i));
+        addS(R.drawable.ic_decoder, "Auto HW-to-SW fallback", "Recover automatically if hardware decoder drops frames", prefs.isAutoHwToSwFallback(), v -> prefs.raw().edit().putBoolean("auto_hw_sw_fallback", v).apply());
+        addC(R.drawable.ic_volume, "Audio output engine", new String[]{"Auto (AudioTrack + Silent Warmup)", "OpenSL ES (Low Latency)", "AudioTrack Direct"}, prefs.getAudioOutputMode(), i -> prefs.setAudioOutputMode(i));
+        addS(R.drawable.ic_equalizer, "Anti-pop startup fade-in", "Smooth fade to eliminate playback and seek click", prefs.isStartupFadeEnabled(), v -> prefs.setStartupFadeEnabled(v));
+        int[] fadeDurations = {120, 280, 450, 650};
+        String[] fadeLabels = {"Fast (120 ms)", "Balanced (280 ms)", "Smooth (450 ms)", "Cinema (650 ms)"};
+        addC(R.drawable.ic_equalizer, "Startup & seek fade duration", fadeLabels, idx(fadeDurations, prefs.getStartupFadeMs()), i -> prefs.setStartupFadeMs(fadeDurations[i]));
+        int[] boostVals = {100, 125, 150, 175, 200};
+        String[] limitOpts = {"100% (Default)", "125%", "150%", "175%", "200%"};
+        addC(R.drawable.ic_volume, "Maximum volume limit", limitOpts, idx(boostVals, prefs.getMaxVolumeLimit()), i -> {
+            prefs.setMaxVolumeLimit(boostVals[i]);
+            rebuildPreservingScroll();
+        });
+        int maxLimit = prefs.getMaxVolumeLimit();
+        int allowedCount = 1;
+        for (int i = 1; i < boostVals.length; i++) if (boostVals[i] <= maxLimit) allowedCount++;
+        String[] availBoostOpts = new String[allowedCount];
+        int[] availBoostVals = new int[allowedCount];
+        for (int i = 0; i < allowedCount; i++) {
+            availBoostOpts[i] = limitOpts[i];
+            availBoostVals[i] = boostVals[i];
+        }
+        addC(R.drawable.ic_volume, "Default volume level", availBoostOpts, idx(availBoostVals, prefs.getDefaultVolumeBoost()), i -> prefs.setDefaultVolumeBoost(availBoostVals[i]));
+        int aLangIdx = 0;
+        for (int i = 0; i < langCodes.length; i++) if (langCodes[i].equals(prefs.getPreferredAudioLang())) { aLangIdx = i; break; }
+        addC(R.drawable.ic_globe_outline, "Preferred audio language", langLabels, aLangIdx, i -> prefs.setPreferredAudioLang(langCodes[i]));
+        addS(R.drawable.ic_headphone, "Pause when headphones unplug", "Auto-pause on audio becoming noisy", prefs.isPauseOnNoisy(), v -> prefs.raw().edit().putBoolean("pause_on_noisy", v).apply());
+        addS(R.drawable.ic_volume, "Pause other audio apps", "Stop music or other players on play (Audio focus)", prefs.isAudioFocus(), v -> prefs.setAudioFocus(v));
+        addS(R.drawable.ic_volume, "Mono audio output", "Combine stereo channels to mono", prefs.isStereoMono(), v -> prefs.raw().edit().putBoolean("mono_audio", v).apply());
+        addC(R.drawable.ic_sleep, "Sleep timer default action", new String[]{"Pause Playback", "Pause & Close Player"}, prefs.getSleepTimerAction(), i -> prefs.setSleepTimerAction(i));
+
+        addH("Controls & Gestures");
+        addC(R.drawable.ic_touch_outline, "Swipe seek span", new String[]{"60s", "120s", "180s", "300s", "600s"}, idx(new int[]{60, 120, 180, 300, 600}, prefs.getSwipeSeekSpanSec()), i -> prefs.raw().edit().putInt("swipe_span_sec", new int[]{60, 120, 180, 300, 600}[i]).apply());
+        addC(R.drawable.ic_history, "Auto-hide controls", new String[]{"2s", "4s", "6s", "10s"}, idx(new int[]{2000, 4000, 6000, 10000}, prefs.getAutoHideMs()), i -> prefs.raw().edit().putInt("autohide_ms", new int[]{2000, 4000, 6000, 10000}[i]).apply());
+        addC(R.drawable.ic_touch_outline, "Volume swipe side", new String[]{"Left Side", "Right Side"}, prefs.getVolumeSide(), i -> {
+            prefs.raw().edit().putInt("vol_side", i).putInt("bright_side", i == 0 ? 1 : 0).apply();
+            rebuildPreservingScroll();
+        });
+        addC(R.drawable.ic_touch_outline, "Brightness swipe side", new String[]{"Left Side", "Right Side"}, prefs.getBrightSide(), i -> {
+            prefs.raw().edit().putInt("bright_side", i).putInt("vol_side", i == 0 ? 1 : 0).apply();
+            rebuildPreservingScroll();
+        });
+        addC(R.drawable.ic_touch_outline, "Volume & brightness sensitivity", new String[]{"Normal (1x)", "High (2.5x)", "Ultra (3.5x)"}, prefs.getVerticalSensitivity() < 1.5f ? 0 : prefs.getVerticalSensitivity() > 3.0f ? 2 : 1, i -> prefs.raw().edit().putFloat("v_sens", new float[]{1.0f, 2.5f, 3.5f}[i]).apply());
+        float curPinch = prefs.getPinchSensitivity();
+        int pinchIdx = curPinch < 1.3f ? 0 : curPinch < 2.0f ? 1 : curPinch < 3.0f ? 2 : 3;
+        addC(R.drawable.ic_touch_outline, "Pinch to zoom sensitivity", new String[]{"Low (1x)", "Normal (1.6x)", "High (2.4x)", "Ultra (3.5x)"}, pinchIdx, i -> prefs.raw().edit().putFloat("pinch_sens", new float[]{1.0f, 1.6f, 2.4f, 3.5f}[i]).apply());
+        float lpSpd = prefs.getLongPressSpeed();
+        int lpIdx = lpSpd < 1.75f ? 0 : lpSpd > 2.5f ? 2 : 1;
+        addC(R.drawable.ic_speed, "Long-press fast speed", new String[]{"1.5x", "2.0x (Default)", "3.0x"}, lpIdx, i -> prefs.raw().edit().putFloat("long_press_speed", new float[]{1.5f, 2.0f, 3.0f}[i]).apply());
+        addS(R.drawable.ic_touch_outline, "Tap show/hide controls", "Single tap player overlay", prefs.isGestureTap(), v -> prefs.raw().edit().putBoolean("g_tap", v).apply());
+        addS(R.drawable.ic_touch_outline, "Double-tap seek/play", "Left/Center/Right actions", prefs.isGestureDblTap(), v -> prefs.raw().edit().putBoolean("g_dbl", v).apply());
+        addS(R.drawable.ic_touch_outline, "Horizontal swipe seek", "Drag left/right to seek", prefs.isGestureSwipeSeek(), v -> prefs.raw().edit().putBoolean("g_seek", v).apply());
+        addS(R.drawable.ic_brightness, "Brightness & volume gestures", "Swipe vertically on left/right side of player", prefs.isGestureBright() || prefs.isGestureVol(), v -> prefs.raw().edit().putBoolean("g_bright", v).putBoolean("g_vol", v).apply());
+        addS(R.drawable.ic_touch_outline, "Pinch to zoom", "Scale video size", prefs.isGesturePinch(), v -> prefs.raw().edit().putBoolean("g_pinch", v).apply());
+        addS(R.drawable.ic_speed, "Long-press fast speed enabled", "Hold video to speed up temporarily", prefs.isGestureLongPress(), v -> prefs.raw().edit().putBoolean("g_long", v).apply());
+        addS(R.drawable.ic_vault, "Start player with Kid Lock", "Lock controls automatically on playback start", prefs.isKidLockDefault(), v -> prefs.raw().edit().putBoolean("kid_lock_def", v).apply());
+
+        addH("Library, Folders & Privacy");
+        addC(R.drawable.ic_folder_outline, "Short clip threshold", new String[]{"Under 30s", "Under 60s (Default)", "Under 120s"}, idx(new int[]{30, 60, 120}, prefs.getShortClipMaxSec()), i -> prefs.raw().edit().putInt("short_clip_sec", new int[]{30, 60, 120}[i]).apply());
+        addC(R.drawable.ic_folder_outline, "Long clip threshold", new String[]{"Over 10 min", "Over 20 min (Default)", "Over 45 min"}, idx(new int[]{10, 20, 45}, prefs.getLongClipMinMin()), i -> prefs.raw().edit().putInt("long_clip_min", new int[]{10, 20, 45}[i]).apply());
+        addA(R.drawable.ic_folder_add, "Add custom folder (SAF / SD Card)", "Pick any folder or external storage directory", "Add", () -> safFolderLauncher.launch(null));
+        ArrayList<CustomFolderEntry> safFolders = prefs.getSafFolders();
+        addA(R.drawable.ic_folder_outline, "Manage SAF folders", safFolders.isEmpty() ? "No custom SAF folders added" : "Tap to remove custom SAF folders", safFolders.size() + " added", () -> showManageSafDialog(safFolders));
+        addS(R.drawable.ic_eye_outline, "Show hidden files", "Include dot-prefixed folders", prefs.isShowHidden(), v -> {
+            prefs.setShowHidden(v);
+            MainActivity.markLibraryDirty();
+        });
+        addS(R.drawable.ic_eye_outline, "Show file extensions", "Display .mp4 / .mkv / .webm", prefs.isShowExt(), v -> prefs.raw().edit().putBoolean("show_ext", v).apply());
+        addA(R.drawable.ic_folder_outline, "Unhide all hidden folders", "Restore hidden library folders", "Restore", () -> {
+            prefs.clearExcludedFolders();
+            MainActivity.markLibraryDirty();
+            Toast.makeText(this, "Hidden folders restored", Toast.LENGTH_SHORT).show();
+        });
+        addS(R.drawable.ic_vault, "Biometric App Lock", "Require device biometric unlock when opening Arch Player", prefs.isAppLockEnabled(), v -> {
+            if (v && BiometricManager.from(this).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) != BiometricManager.BIOMETRIC_SUCCESS) {
+                Toast.makeText(this, "No biometric lock enrolled on this device", Toast.LENGTH_SHORT).show();
+                prefs.setAppLockEnabled(false);
+                rebuildPreservingScroll();
+            } else {
+                prefs.setAppLockEnabled(v);
+            }
+        });
+        addS(R.drawable.ic_fingerprint, "Vault biometric unlock", "Auto-prompt fingerprint when opening Private Vault", prefs.isVaultBiometricEnabled(), v -> {
+            if (v && BiometricManager.from(this).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) != BiometricManager.BIOMETRIC_SUCCESS) {
+                Toast.makeText(this, "No biometric lock enrolled on this device", Toast.LENGTH_SHORT).show();
+                prefs.setVaultBiometricEnabled(false);
+                rebuildPreservingScroll();
+            } else {
+                prefs.setVaultBiometricEnabled(v);
+            }
+        });
+        addI(R.drawable.ic_info, "Offline Engine Info", "Arch Player v3.0 • 100% Offline • LibVLC + MediaCodec");
+        addA(R.drawable.ic_info, "View last crash log", "Check diagnostic engine log", "View", () -> UiHelper.showDialog(UiHelper.dialogBuilder(this)
+                .setTitle("Last Crash Log")
+                .setMessage(prefs.getLastCrash())
+                .setPositiveButton("OK", null)));
+
+        if (!currentQuery.trim().isEmpty()) {
+            filterSettings(currentQuery);
+        }
+    }
+
+    private void showManageSafDialog(ArrayList<CustomFolderEntry> safFolders) {
+        if (safFolders.isEmpty()) {
+            Toast.makeText(this, "No custom SAF folders added yet", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] labels = new String[safFolders.size()];
+        for (int i = 0; i < safFolders.size(); i++) {
+            labels[i] = "Remove: " + safFolders.get(i).displayName;
+        }
+        UiHelper.showDialog(UiHelper.dialogBuilder(this)
+                .setTitle("Custom SAF Folders")
+                .setItems(labels, (d, w) -> {
+                    CustomFolderEntry target = safFolders.get(w);
+                    prefs.removeSafFolder(target.treeUri);
+                    MainActivity.markLibraryDirty();
+                    rebuildPreservingScroll();
+                    Toast.makeText(this, "Removed " + target.displayName, Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Close", null));
+    }
+
+    private String resolveTreeDisplayName(Uri treeUri) {
+        try {
+            String docId = DocumentsContract.getTreeDocumentId(treeUri);
+            if (docId != null) {
+                int colon = docId.indexOf(':');
+                String sub = colon >= 0 ? docId.substring(colon + 1) : docId;
+                int slash = sub.lastIndexOf('/');
+                String name = slash >= 0 ? sub.substring(slash + 1) : sub;
+                if (!name.trim().isEmpty()) return name.trim();
+            }
+        } catch (Exception ignored) {}
+        String seg = treeUri.getLastPathSegment();
+        return seg != null && !seg.isEmpty() ? seg : "SAF Folder";
+    }
+
+    private int idx(int[] a, int v) {
+        for (int i = 0; i < a.length; i++) if (a[i] == v) return i;
+        return 0;
+    }
+
+    private void addH(String t) {
+        boolean dark = prefs.isDarkMode();
+        TextView tv = new TextView(this);
+        tv.setText(t);
+        tv.setAllCaps(true);
+        tv.setTextColor(NexaTheme.inkSecondary(dark));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        tv.setLetterSpacing(0.06f);
+        tv.setTypeface(NexaTheme.inter(this, 700));
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
+        hlp.topMargin = UiHelper.dp(this, sections.isEmpty() ? 4 : 22);
+        hlp.bottomMargin = UiHelper.dp(this, 6);
+        container.addView(tv, hlp);
+
+        currentSectionList = new LinearLayout(this);
+        currentSectionList.setOrientation(LinearLayout.VERTICAL);
+        currentSectionList.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+        currentSectionList.setBackgroundColor(Color.TRANSPARENT);
+        container.addView(currentSectionList);
+        sections.add(new SectionHolder(tv, currentSectionList));
+    }
+
+    private void appendRowToSection(View row) {
+        boolean dark = prefs.isDarkMode();
+        SectionHolder cur = sections.get(sections.size() - 1);
+        if (!cur.items.isEmpty()) {
+            View divider = new View(this);
+            divider.setBackgroundColor(NexaTheme.lineSubtle(dark));
+            divider.setTag(Boolean.TRUE);
+            cur.list.addView(divider, new LinearLayout.LayoutParams(-1, UiHelper.dp(this, 1)));
+        }
+        cur.list.addView(row);
+        cur.items.add(row);
+    }
+
+    private LinearLayout plainSettingRow(@DrawableRes int iconRes) {
+        boolean dark = prefs.isDarkMode();
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+        r.setPadding(0, UiHelper.dp(this, 14), 0, UiHelper.dp(this, 14));
+
+        TypedValue ripple = new TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true);
+        r.setBackgroundResource(ripple.resourceId);
+
+        FrameLayout badge = new FrameLayout(this);
+        int badgeSz = UiHelper.dp(this, 32);
+        badge.setBackground(NexaTheme.roundedShape(NexaTheme.pillBg(dark), UiHelper.dp(this, 11)));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(badgeSz, badgeSz);
+        blp.setMarginEnd(UiHelper.dp(this, 12));
+
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(iconRes);
+        iv.setImageTintList(ColorStateList.valueOf(NexaTheme.inkPrimary(dark)));
+        int iconSz = UiHelper.dp(this, 17);
+        FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(iconSz, iconSz, Gravity.CENTER);
+        badge.addView(iv, ilp);
+
+        r.addView(badge, blp);
+        return r;
+    }
+
+    private LinearLayout buildTitleSubColumn(String title, @Nullable String sub) {
+        boolean dark = prefs.isDarkMode();
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, -2, 1f);
+        clp.setMarginEnd(UiHelper.dp(this, 12));
+        c.setLayoutParams(clp);
+
+        TextView t1 = new TextView(this);
+        t1.setText(title);
+        t1.setTextColor(NexaTheme.inkPrimary(dark));
+        t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        t1.setTypeface(NexaTheme.inter(this, 600));
+        c.addView(t1);
+
+        if (sub != null && !sub.isEmpty()) {
+            TextView t2 = new TextView(this);
+            t2.setText(sub);
+            t2.setTextColor(NexaTheme.inkSecondary(dark));
+            t2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            t2.setTypeface(NexaTheme.inter(this, 400));
+            t2.setPadding(0, UiHelper.dp(this, 2), 0, 0);
+            c.addView(t2);
+        }
+        return c;
+    }
+
+    private void addS(@DrawableRes int iconRes, String t, String s, boolean def, java.util.function.Consumer<Boolean> cb) {
+        boolean dark = prefs.isDarkMode();
+        int accent = prefs.getAccentColor();
+        LinearLayout r = plainSettingRow(iconRes);
+        LinearLayout col = buildTitleSubColumn(t, s);
+        r.addView(col);
+
+        final boolean[] checkedState = {def};
+        FrameLayout sw = NexaTheme.buildPillSwitch(this, def, dark, accent);
+        r.addView(sw);
+
+        View.OnClickListener toggleListener = v -> {
+            checkedState[0] = !checkedState[0];
+            NexaTheme.updatePillSwitch(sw, checkedState[0], prefs.isDarkMode(), prefs.getAccentColor(), true);
+            cb.accept(checkedState[0]);
+        };
+        r.setOnClickListener(toggleListener);
+        sw.setOnClickListener(toggleListener);
+
+        r.setTag(t + " " + s);
+        appendRowToSection(r);
+    }
+
+    private void addC(@DrawableRes int iconRes, String t, String[] o, int cur, java.util.function.IntConsumer cb) {
+        boolean dark = prefs.isDarkMode();
+        int accent = prefs.getAccentColor();
+        int safeCur = Math.max(0, Math.min(cur, o.length - 1));
+        String curVal = o[safeCur];
+
+        LinearLayout r = plainSettingRow(iconRes);
+        LinearLayout col = buildTitleSubColumn(t, null);
+        TextView tSub = new TextView(this);
+        tSub.setText(curVal);
+        tSub.setTextColor(NexaTheme.inkSecondary(dark));
+        tSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        tSub.setTypeface(NexaTheme.inter(this, 400));
+        tSub.setPadding(0, UiHelper.dp(this, 2), 0, 0);
+        col.addView(tSub);
+        r.addView(col);
+
+        LinearLayout right = new LinearLayout(this);
+        right.setOrientation(LinearLayout.HORIZONTAL);
+        right.setGravity(Gravity.CENTER_VERTICAL);
+        TextView tvVal = new TextView(this);
+        tvVal.setText(shortValueLabel(curVal));
+        tvVal.setTextColor(accent);
+        tvVal.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        tvVal.setTypeface(NexaTheme.inter(this, 600));
+        tvVal.setMaxWidth(UiHelper.dp(this, 135));
+        tvVal.setSingleLine(true);
+        right.addView(tvVal);
+
+        ImageView chev = new ImageView(this);
+        chev.setImageResource(R.drawable.ic_chevron_right);
+        chev.setImageTintList(ColorStateList.valueOf(accent));
+        LinearLayout.LayoutParams chlp = new LinearLayout.LayoutParams(UiHelper.dp(this, 14), UiHelper.dp(this, 14));
+        chlp.setMarginStart(UiHelper.dp(this, 4));
+        right.addView(chev, chlp);
+        r.addView(right);
+
+        r.setTag(t + " " + curVal);
+        r.setOnClickListener(v -> UiHelper.showDialog(UiHelper.dialogBuilder(this).setTitle(t).setItems(o, (d, w) -> {
+            tSub.setText(o[w]);
+            tvVal.setText(shortValueLabel(o[w]));
+            r.setTag(t + " " + o[w]);
+            cb.accept(w);
+        })));
+        appendRowToSection(r);
+    }
+
+    private static String shortValueLabel(String full) {
+        if (full == null) return "";
+        int paren = full.indexOf(" (");
+        if (paren > 0) return full.substring(0, paren);
+        return full;
+    }
+
+    private void addA(@DrawableRes int iconRes, String t, String s, String actionLabel, Runnable a) {
+        boolean dark = prefs.isDarkMode();
+        LinearLayout r = plainSettingRow(iconRes);
+        r.addView(buildTitleSubColumn(t, s));
+
+        if (actionLabel != null && !actionLabel.isEmpty()) {
+            TextView tvAct = new TextView(this);
+            tvAct.setText(actionLabel);
+            tvAct.setTextColor(NexaTheme.inkSecondary(dark));
+            tvAct.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            tvAct.setTypeface(NexaTheme.inter(this, 600));
+            r.addView(tvAct);
+        }
+
+        r.setTag(t + " " + s + " " + actionLabel);
+        r.setOnClickListener(v -> a.run());
+        appendRowToSection(r);
+    }
+
+    private void addI(@DrawableRes int iconRes, String t, String s) {
+        LinearLayout r = plainSettingRow(iconRes);
+        r.addView(buildTitleSubColumn(t, s));
+        r.setClickable(false);
+        r.setTag(t + " " + s);
+        appendRowToSection(r);
+    }
+}

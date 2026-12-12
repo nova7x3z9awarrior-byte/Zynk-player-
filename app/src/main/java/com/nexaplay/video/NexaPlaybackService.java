@@ -1,0 +1,166 @@
+package com.nexaplay.video;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Build;
+import android.os.IBinder;
+import androidx.annotation.Nullable;
+import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
+
+public class NexaPlaybackService extends Service {
+
+    private static final String CHANNEL_ID = "nexa_playback_channel";
+    private static final int NOTIFICATION_ID = 4102;
+
+    public static final String ACTION_UPDATE = "com.nexaplay.video.BG_UPDATE";
+    public static final String ACTION_PLAY_PAUSE = "com.nexaplay.video.BG_PLAY_PAUSE";
+    public static final String ACTION_PREV = "com.nexaplay.video.BG_PREV";
+    public static final String ACTION_NEXT = "com.nexaplay.video.BG_NEXT";
+    public static final String ACTION_CLOSE = "com.nexaplay.video.BG_CLOSE";
+
+    public static void startOrUpdate(Context context) {
+        if (context == null) return;
+        NexaPlaybackEngineHolder holder = NexaPlaybackEngineHolder.get();
+        holder.bgServiceActive = true;
+        Intent intent = new Intent(context.getApplicationContext(), NexaPlaybackService.class);
+        intent.setAction(ACTION_UPDATE);
+        try {
+            ContextCompat.startForegroundService(context.getApplicationContext(), intent);
+        } catch (Exception ignored) {}
+    }
+
+    public static void updateIfRunning(Context context) {
+        if (context == null || !NexaPlaybackEngineHolder.get().bgServiceActive) return;
+        startOrUpdate(context);
+    }
+
+    public static void stopService(Context context) {
+        if (context == null) return;
+        NexaPlaybackEngineHolder.get().bgServiceActive = false;
+        try {
+            context.getApplicationContext().stopService(new Intent(context.getApplicationContext(), NexaPlaybackService.class));
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        ensureNotificationChannel();
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = intent != null ? intent.getAction() : ACTION_UPDATE;
+        NexaPlaybackEngineHolder holder = NexaPlaybackEngineHolder.get();
+
+        if (ACTION_CLOSE.equals(action)) {
+            holder.bgServiceActive = false;
+            stopForeground(true);
+            stopSelf();
+            holder.handleCloseFromService(this);
+            return START_NOT_STICKY;
+        }
+        if (!holder.hasActiveSession) {
+            holder.bgServiceActive = false;
+            stopForeground(true);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_PLAY_PAUSE.equals(action)) {
+            holder.handlePlayPauseFromService(this);
+        } else if (ACTION_PREV.equals(action)) {
+            holder.handlePrevFromService(this);
+        } else if (ACTION_NEXT.equals(action)) {
+            holder.handleNextFromService(this);
+        }
+
+        Notification notif = buildNotification(holder);
+        try {
+            startForeground(NOTIFICATION_ID, notif);
+        } catch (Exception ignored) {}
+        return START_NOT_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        super.onDestroy();
+        NexaPlaybackEngineHolder.get().bgServiceActive = false;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        NexaPlaybackEngineHolder holder = NexaPlaybackEngineHolder.get();
+        if (!holder.isPlaybackRunning()) {
+            stopForeground(true);
+            stopSelf();
+            holder.stopAndReleaseAll(this);
+        }
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Nullable
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    private void ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
+                NotificationChannel ch = new NotificationChannel(
+                        CHANNEL_ID, "Background Playback", NotificationManager.IMPORTANCE_LOW);
+                ch.setDescription("Controls for background video and audio playback");
+                ch.setShowBadge(false);
+                nm.createNotificationChannel(ch);
+            }
+        }
+    }
+
+    private Notification buildNotification(NexaPlaybackEngineHolder holder) {
+        Intent openPlayer = new Intent(this, PlayerActivity.class);
+        openPlayer.putExtra("reattach_bg_session", true);
+        openPlayer.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+        PendingIntent contentIntent = PendingIntent.getActivity(
+                this, 10, openPlayer, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        boolean playing = holder.isPlaybackRunning() || !holder.isPausedByUser;
+        String title = holder.activeTitle != null && !holder.activeTitle.isEmpty()
+                ? holder.activeTitle : getString(R.string.app_name);
+        String subtitle = playing ? "Playing in background" : "Paused";
+        if (holder.activeFolderName != null && !holder.activeFolderName.isEmpty()) {
+            subtitle = subtitle + " \u2022 " + holder.activeFolderName;
+        }
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_play)
+                .setContentTitle(title)
+                .setContentText(subtitle)
+                .setContentIntent(contentIntent)
+                .setOngoing(playing)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .addAction(R.drawable.ic_prev, "Previous", makeServiceAction(ACTION_PREV, 1))
+                .addAction(playing ? R.drawable.ic_pause : R.drawable.ic_play,
+                        playing ? "Pause" : "Play", makeServiceAction(ACTION_PLAY_PAUSE, 2))
+                .addAction(R.drawable.ic_next, "Next", makeServiceAction(ACTION_NEXT, 3))
+                .addAction(R.drawable.ic_close_x, "Close", makeServiceAction(ACTION_CLOSE, 4));
+
+        return builder.build();
+    }
+
+    private PendingIntent makeServiceAction(String action, int reqCode) {
+        Intent i = new Intent(this, NexaPlaybackService.class);
+        i.setAction(action);
+        return PendingIntent.getService(
+                this, reqCode, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+}

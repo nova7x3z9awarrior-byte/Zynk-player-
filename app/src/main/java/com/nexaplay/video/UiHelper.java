@@ -1,0 +1,393 @@
+package com.nexaplay.video;
+
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.os.Build;
+import android.util.TypedValue;
+import android.view.ContextThemeWrapper;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.PopupMenu;
+import android.widget.TextView;
+import androidx.annotation.Nullable;
+import androidx.appcompat.app.AlertDialog;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+import com.google.android.material.bottomsheet.BottomSheetBehavior;
+import com.google.android.material.bottomsheet.BottomSheetDialog;
+
+final class UiHelper {
+    private UiHelper() {}
+
+    static int dp(Context ctx, float dp) {
+        return Math.round(dp * ctx.getResources().getDisplayMetrics().density);
+    }
+
+    private static boolean isDark(Context ctx) {
+        return new PrefsManager(ctx).isDarkMode();
+    }
+
+    private static int accent(Context ctx) {
+        return new PrefsManager(ctx).getAccentColor();
+    }
+
+    static AlertDialog.Builder dialogBuilder(Context ctx) {
+        return new AlertDialog.Builder(ctx, R.style.NexaDialogTheme);
+    }
+
+    static AlertDialog showDialog(AlertDialog.Builder b) {
+        AlertDialog dlg = b.create();
+        dlg.show();
+        Window w = dlg.getWindow();
+        if (w != null) {
+            Context ctx = dlg.getContext();
+            boolean dark = isDark(ctx);
+            int accent = accent(ctx);
+            w.setBackgroundDrawable(NexaTheme.roundedStrokeShape(
+                    NexaTheme.surfaceElevated(dark),
+                    NexaTheme.borderPopover(dark),
+                    dp(ctx, 1),
+                    dp(ctx, 18)));
+            w.setGravity(Gravity.CENTER);
+            int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
+            int screenH = ctx.getResources().getDisplayMetrics().heightPixels;
+            int maxW = Math.min((int) (screenW * 0.88f), dp(ctx, 400));
+            w.setLayout(maxW, ViewGroup.LayoutParams.WRAP_CONTENT);
+            View decor = w.getDecorView();
+            final int maxWinH = Math.round(screenH * 0.72f);
+            decor.post(() -> {
+                if (dlg.isShowing() && decor.getHeight() > maxWinH) {
+                    w.setLayout(maxW, maxWinH);
+                }
+            });
+            View scrollView = dlg.findViewById(androidx.appcompat.R.id.scrollView);
+            if (scrollView != null) {
+                capScrollHeight(scrollView, 0.52f);
+            }
+            TextView titleTv = dlg.findViewById(androidx.appcompat.R.id.alertTitle);
+            if (titleTv != null) {
+                titleTv.setTextColor(NexaTheme.inkPrimary(dark));
+                titleTv.setTypeface(NexaTheme.inter(ctx, 700));
+            }
+            TextView msgTv = dlg.findViewById(android.R.id.message);
+            if (msgTv != null) {
+                msgTv.setTextColor(NexaTheme.inkSecondary(dark));
+                msgTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                msgTv.setTypeface(NexaTheme.inter(ctx, 400));
+                msgTv.setLineSpacing(dp(ctx, 2f), 1.15f);
+            }
+            TextView pos = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
+            if (pos != null) {
+                pos.setTextColor(accent);
+                pos.setTypeface(NexaTheme.inter(ctx, 600));
+            }
+            TextView neu = dlg.getButton(AlertDialog.BUTTON_NEUTRAL);
+            if (neu != null) {
+                neu.setTextColor(accent);
+                neu.setTypeface(NexaTheme.inter(ctx, 600));
+            }
+            TextView neg = dlg.getButton(AlertDialog.BUTTON_NEGATIVE);
+            if (neg != null) {
+                neg.setTextColor(NexaTheme.inkSecondary(dark));
+                neg.setTypeface(NexaTheme.inter(ctx, 500));
+            }
+        }
+        return dlg;
+    }
+
+    static FrameLayout wrapDialogInput(Context ctx, EditText et) {
+        FrameLayout wrapper = new FrameLayout(ctx);
+        int hPad = dp(ctx, 20);
+        int vPad = dp(ctx, 8);
+        wrapper.setPadding(hPad, vPad, hPad, vPad);
+        wrapper.addView(et, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        return wrapper;
+    }
+
+    static EditText styledInput(Context ctx, String hint, @Nullable String initialText) {
+        boolean dark = isDark(ctx);
+        EditText et = new EditText(ctx);
+        et.setHint(hint);
+        if (initialText != null) {
+            et.setText(initialText);
+            et.setSelection(initialText.length());
+        }
+        et.setTextColor(NexaTheme.inkPrimary(dark));
+        et.setHintTextColor(NexaTheme.inkSecondary(dark));
+        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        et.setTypeface(NexaTheme.inter(ctx, 400));
+        et.setBackground(NexaTheme.roundedStrokeShape(
+                NexaTheme.pillBg(dark),
+                NexaTheme.borderPopover(dark),
+                dp(ctx, 1),
+                dp(ctx, 14)));
+        int pH = dp(ctx, 14);
+        int pV = dp(ctx, 12);
+        et.setPadding(pH, pV, pH, pV);
+        et.setSingleLine(true);
+        return et;
+    }
+
+    static void setupBottomSheet(BottomSheetDialog bs) {
+        configureSheet(bs, false, -1f);
+    }
+
+    static void setupCompactPlayerSheet(BottomSheetDialog bs) {
+        configureSheet(bs, true, 0.48f);
+    }
+
+    static void setupCompactPlayerSheet(BottomSheetDialog bs, float dimAmount) {
+        configureSheet(bs, true, dimAmount);
+    }
+
+    static void setupNonDraggableSheet(BottomSheetDialog bs, boolean compactPlayer, boolean cancelOnOutsideTouch) {
+        configureSheet(bs, compactPlayer, compactPlayer ? 0.48f : -1f);
+        bs.setCancelable(cancelOnOutsideTouch);
+        bs.setCanceledOnTouchOutside(cancelOnOutsideTouch);
+        bs.setOnShowListener(dialog -> {
+            configureSheetWindow(bs, compactPlayer, compactPlayer ? 0.48f : -1f);
+            View sheet = bs.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+            if (sheet != null) {
+                applySheetPresentation(sheet, compactPlayer);
+                try {
+                    BottomSheetBehavior<View> behavior = BottomSheetBehavior.from(sheet);
+                    behavior.setDraggable(false);
+                    behavior.setHideable(false);
+                } catch (Exception ignored) {}
+            }
+        });
+        try {
+            BottomSheetBehavior<?> behavior = bs.getBehavior();
+            behavior.setDraggable(false);
+            behavior.setHideable(false);
+        } catch (Exception ignored) {}
+    }
+
+    private static void configureSheet(BottomSheetDialog bs, boolean compactPlayer, float dimAmount) {
+        bs.setCancelable(true);
+        bs.setCanceledOnTouchOutside(true);
+        configureSheetWindow(bs, compactPlayer, dimAmount);
+        bs.setOnShowListener(dialog -> {
+            configureSheetWindow(bs, compactPlayer, dimAmount);
+            View sheet = bs.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+            if (sheet != null) {
+                applySheetPresentation(sheet, compactPlayer);
+            }
+        });
+        View sheet = bs.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+        if (sheet != null) {
+            applySheetPresentation(sheet, compactPlayer);
+        }
+        try {
+            BottomSheetBehavior<?> behavior = bs.getBehavior();
+            behavior.setDraggable(true);
+            behavior.setHideable(true);
+            behavior.setFitToContents(true);
+            behavior.setSkipCollapsed(true);
+            behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+        } catch (Exception ignored) {}
+    }
+
+    private static void configureSheetWindow(BottomSheetDialog bs, boolean compactPlayer, float dimAmount) {
+        Window w = bs.getWindow();
+        if (w == null) return;
+        if (dimAmount >= 0f) {
+            w.setDimAmount(dimAmount);
+        }
+        if (!compactPlayer) {
+            WindowCompat.setDecorFitsSystemWindows(w, false);
+            w.setNavigationBarColor(Color.TRANSPARENT);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                w.setNavigationBarContrastEnforced(false);
+            }
+            WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(w, w.getDecorView());
+            if (controller != null) {
+                boolean dark = isDark(bs.getContext());
+                controller.setAppearanceLightNavigationBars(!dark);
+            }
+            View container = bs.findViewById(com.google.android.material.R.id.container);
+            if (container != null) container.setFitsSystemWindows(false);
+            View coordinator = bs.findViewById(com.google.android.material.R.id.coordinator);
+            if (coordinator != null) coordinator.setFitsSystemWindows(false);
+        }
+    }
+
+    private static void applySheetPresentation(View sheet, boolean compactPlayer) {
+        Context ctx = sheet.getContext();
+        boolean dark = compactPlayer || isDark(ctx);
+        if (compactPlayer) {
+            sheet.setBackgroundColor(Color.TRANSPARENT);
+            sheet.setClipToOutline(false);
+        } else {
+            sheet.setBackgroundResource(R.drawable.bg_sheet_dark);
+            if (!dark) {
+                sheet.setBackground(NexaTheme.topSheetShape(NexaTheme.surfaceElevated(false), dp(ctx, 26)));
+            }
+            sheet.setClipToOutline(true);
+        }
+        NexaTheme.applyFontRecursive(sheet, ctx, 400);
+
+        int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
+        int screenH = ctx.getResources().getDisplayMetrics().heightPixels;
+        boolean landscape = screenW > screenH;
+
+        int targetW;
+        if (compactPlayer) {
+            targetW = landscape
+                    ? Math.min(Math.round(screenW * 0.85f), dp(ctx, 410))
+                    : ViewGroup.LayoutParams.MATCH_PARENT;
+        } else {
+            targetW = landscape
+                    ? Math.min(Math.round(screenW * 0.72f), dp(ctx, 480))
+                    : ViewGroup.LayoutParams.MATCH_PARENT;
+        }
+
+        ViewGroup.LayoutParams rawLp = sheet.getLayoutParams();
+        if (rawLp != null) {
+            rawLp.width = targetW;
+            if (rawLp instanceof androidx.coordinatorlayout.widget.CoordinatorLayout.LayoutParams) {
+                ((androidx.coordinatorlayout.widget.CoordinatorLayout.LayoutParams) rawLp).gravity =
+                        Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+            } else if (rawLp instanceof FrameLayout.LayoutParams) {
+                ((FrameLayout.LayoutParams) rawLp).gravity =
+                        Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+            }
+            sheet.setLayoutParams(rawLp);
+        }
+
+        ViewCompat.setOnApplyWindowInsetsListener(sheet, (v, insets) -> {
+            int navBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
+            v.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), navBottom);
+            return insets;
+        });
+        ViewCompat.requestApplyInsets(sheet);
+
+        try {
+            BottomSheetBehavior<View> behavior = BottomSheetBehavior.from(sheet);
+            behavior.setDraggable(true);
+            behavior.setHideable(true);
+            behavior.setFitToContents(true);
+            behavior.setSkipCollapsed(true);
+            behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+        } catch (Exception ignored) {}
+        sheet.requestLayout();
+    }
+
+    static void applyPlainSheetSurface(View root, boolean forceDark) {
+        if (root == null) return;
+        Context ctx = root.getContext();
+        boolean dark = forceDark || isDark(ctx);
+        root.setBackground(NexaTheme.topSheetShape(NexaTheme.surfaceElevated(dark), dp(ctx, 26)));
+        NexaTheme.applyFontRecursive(root, ctx, 400);
+    }
+
+    static void capScrollHeight(View scrollView, float maxScreenFraction) {
+        if (scrollView == null) return;
+        if (scrollView instanceof MaxHeightScrollView) {
+            ((MaxHeightScrollView) scrollView).setMaxHeightFraction(maxScreenFraction);
+            return;
+        }
+        int screenH = scrollView.getResources().getDisplayMetrics().heightPixels;
+        int maxH = Math.round(screenH * maxScreenFraction);
+        scrollView.post(() -> {
+            if (scrollView.getHeight() > maxH) {
+                ViewGroup.LayoutParams lp = scrollView.getLayoutParams();
+                lp.height = maxH;
+                scrollView.setLayoutParams(lp);
+            }
+        });
+    }
+
+    static PopupMenu popupMenu(Context ctx, View anchor) {
+        Context themed = new ContextThemeWrapper(ctx, R.style.NexaPopupOverlay);
+        return new PopupMenu(themed, anchor);
+    }
+
+    static void addSheetRow(Context ctx, LinearLayout parent, BottomSheetDialog bs, int iconRes,
+                            String label, @Nullable String valueBadge, boolean danger, Runnable action) {
+        addSheetRowInternal(ctx, parent, bs, iconRes, label, valueBadge, danger, false, false, action);
+    }
+
+    static void addCompactSheetRow(Context ctx, LinearLayout parent, BottomSheetDialog bs, int iconRes,
+                                   String label, @Nullable String valueBadge, boolean danger, Runnable action) {
+        addSheetRowInternal(ctx, parent, bs, iconRes, label, valueBadge, danger, true, true, action);
+    }
+
+    private static void addSheetRowInternal(Context ctx, LinearLayout parent, BottomSheetDialog bs, int iconRes,
+                                            String label, @Nullable String valueBadge, boolean danger,
+                                            boolean compact, boolean forceDark, Runnable action) {
+        boolean dark = forceDark || isDark(ctx);
+        int accent = accent(ctx);
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(ctx, compact ? 44 : 50));
+        int pH = dp(ctx, compact ? 8 : 8);
+        int pV = dp(ctx, compact ? 8 : 10);
+        row.setPadding(pH, pV, pH, pV);
+
+        TypedValue tvAttr = new TypedValue();
+        ctx.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tvAttr, true);
+        row.setBackgroundResource(tvAttr.resourceId);
+
+        ImageView iv = new ImageView(ctx);
+        iv.setImageResource(iconRes);
+        int iconTint = danger ? 0xFFF43F5E : NexaTheme.inkPrimary(dark);
+        iv.setImageTintList(ColorStateList.valueOf(iconTint));
+        int iconSize = dp(ctx, compact ? 18 : 19);
+        row.addView(iv, new LinearLayout.LayoutParams(iconSize, iconSize));
+
+        TextView tv = new TextView(ctx);
+        tv.setText(label);
+        tv.setTextColor(danger ? 0xFFF43F5E : NexaTheme.inkPrimary(dark));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 13f : 14.5f);
+        tv.setTypeface(NexaTheme.inter(ctx, 500));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.setMargins(dp(ctx, compact ? 11 : 12), 0, dp(ctx, 8), 0);
+        row.addView(tv, tlp);
+
+        if (valueBadge != null && !valueBadge.isEmpty()) {
+            TextView tvVal = new TextView(ctx);
+            tvVal.setText(valueBadge);
+            tvVal.setTextColor(accent);
+            tvVal.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 11.5f : 12.5f);
+            tvVal.setTypeface(NexaTheme.inter(ctx, 600));
+            row.addView(tvVal);
+        }
+
+        row.setOnClickListener(v -> {
+            bs.dismiss();
+            action.run();
+        });
+        parent.addView(row);
+    }
+
+    static TextView makeSheetActionBtn(Context ctx, String label, boolean bold, int bgColor,
+                                       @Nullable View.OnClickListener listener) {
+        TextView btn = new TextView(ctx);
+        btn.setText(label);
+        btn.setTextColor(0xFFFFFFFF);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        btn.setTypeface(NexaTheme.inter(ctx, bold ? 700 : 500));
+        btn.setGravity(Gravity.CENTER);
+        btn.setBackground(NexaTheme.roundedShape(bgColor, dp(ctx, 14)));
+        if (listener != null) btn.setOnClickListener(listener);
+        return btn;
+    }
+
+    static ColorDrawable transparentDrawable() {
+        return new ColorDrawable(Color.TRANSPARENT);
+    }
+}
