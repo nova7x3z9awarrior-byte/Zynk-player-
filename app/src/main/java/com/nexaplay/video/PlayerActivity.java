@@ -1221,7 +1221,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
 
     private void setupMediaSession() {
         try {
-            mediaSession = new MediaSession(this, "ArchPlayerSession");
+            mediaSession = new MediaSession(this, "ZynkPlayerSession");
             mediaSession.setCallback(new MediaSession.Callback() {
                 @Override public void onPlay() { resumePlayback(); }
                 @Override public void onPause() { pausePlayback(); }
@@ -1255,7 +1255,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
         try {
             MediaMetadata md = new MediaMetadata.Builder()
                     .putString(MediaMetadata.METADATA_KEY_TITLE, item.title != null ? item.title : "Media")
-                    .putString(MediaMetadata.METADATA_KEY_ARTIST, item.folderName != null ? item.folderName : "Arch Player")
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, item.folderName != null ? item.folderName : "Zynk Player")
                     .putLong(MediaMetadata.METADATA_KEY_DURATION, Math.max(totalLen, item.duration))
                     .build();
             mediaSession.setMetadata(md);
@@ -4638,17 +4638,17 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
     private void saveScreenshotBitmap(Bitmap bmp) {
         try {
             ContentValues cv = new ContentValues();
-            cv.put(MediaStore.Images.Media.DISPLAY_NAME, "ArchPlayer_" + System.currentTimeMillis() + ".jpg");
+            cv.put(MediaStore.Images.Media.DISPLAY_NAME, "ZynkPlayer_" + System.currentTimeMillis() + ".jpg");
             cv.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                cv.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/ArchPlayer");
+                cv.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/ZynkPlayer");
             }
             Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
             if (uri != null) {
                 try (OutputStream os = getContentResolver().openOutputStream(uri)) {
                     if (os != null) {
                         bmp.compress(Bitmap.CompressFormat.JPEG, 95, os);
-                        Toast.makeText(this, "Saved to Pictures/ArchPlayer", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "Saved to Pictures/ZynkPlayer", Toast.LENGTH_SHORT).show();
                     }
                 }
             }

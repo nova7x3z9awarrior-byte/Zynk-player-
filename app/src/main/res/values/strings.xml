@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Arch Player</string>
+    <string name="app_name">Zynk Player</string>
     <string name="cd_back">Back</string>
     <string name="cd_playlist_queue">Playing Queue</string>
     <string name="cd_screenshot">Take Screenshot</string>

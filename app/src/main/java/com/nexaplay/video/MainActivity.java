@@ -548,7 +548,7 @@ public class MainActivity extends AppCompatActivity {
                     }
                 }
             }).authenticate(new BiometricPrompt.PromptInfo.Builder()
-                    .setTitle("Unlock Arch Player")
+                    .setTitle("Unlock Zynk Player")
                     .setSubtitle("Verify to access your media library")
                     .setNegativeButtonText("Exit")
                     .build());
@@ -2515,7 +2515,7 @@ public class MainActivity extends AppCompatActivity {
         UiHelper.showDialog(UiHelper.dialogBuilder(this)
                 .setTitle("All Files Access Required")
                 .setMessage("To " + actionTitle.toLowerCase(Locale.US)
-                        + " anywhere on internal storage, allow All Files Access for Arch Player.")
+                        + " anywhere on internal storage, allow All Files Access for Zynk Player.")
                 .setPositiveButton("Allow", (d, w) -> promptAllFiles())
                 .setNegativeButton("Cancel", null));
     }

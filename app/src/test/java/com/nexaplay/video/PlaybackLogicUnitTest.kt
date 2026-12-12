@@ -223,13 +223,13 @@ class PlaybackLogicUnitTest {
     }
 
     @Test
-    fun stringsXml_hasArchPlayerAppName() {
+    fun stringsXml_hasZynkPlayerAppName() {
         val stringsFile = listOf(
             File("src/main/res/values/strings.xml"),
             File("app/src/main/res/values/strings.xml")
         ).first { it.exists() }
         val xml = stringsFile.readText()
-        assertTrue(xml.contains("<string name=\"app_name\">Arch Player</string>"))
+        assertTrue(xml.contains("<string name=\"app_name\">Zynk Player</string>"))
     }
 
     @Test
@@ -491,14 +491,14 @@ class PlaybackLogicUnitTest {
             File("src/main/res/drawable/ic_launcher_fg.xml"),
             File("app/src/main/res/drawable/ic_launcher_fg.xml")
         ).first { it.exists() }.readText()
-        assertTrue(fgXml.contains("arch_launcher_icon"))
+        assertTrue(fgXml.contains("zynk_launcher_icon"))
         assertTrue(fgXml.contains("android:gravity=\"center\""))
 
         val bgXml = listOf(
             File("src/main/res/drawable/ic_launcher_bg.xml"),
             File("app/src/main/res/drawable/ic_launcher_bg.xml")
         ).first { it.exists() }.readText()
-        assertTrue(bgXml.contains("#020DFC"))
+        assertTrue(bgXml.contains("#0F0F0F"))
     }
 
     @Test

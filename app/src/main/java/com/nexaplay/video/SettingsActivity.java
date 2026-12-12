@@ -335,7 +335,7 @@ public class SettingsActivity extends AppCompatActivity {
             MainActivity.markLibraryDirty();
             Toast.makeText(this, "Hidden folders restored", Toast.LENGTH_SHORT).show();
         });
-        addS(R.drawable.ic_vault, "Biometric App Lock", "Require device biometric unlock when opening Arch Player", prefs.isAppLockEnabled(), v -> {
+        addS(R.drawable.ic_vault, "Biometric App Lock", "Require device biometric unlock when opening Zynk Player", prefs.isAppLockEnabled(), v -> {
             if (v && BiometricManager.from(this).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) != BiometricManager.BIOMETRIC_SUCCESS) {
                 Toast.makeText(this, "No biometric lock enrolled on this device", Toast.LENGTH_SHORT).show();
                 prefs.setAppLockEnabled(false);
@@ -353,7 +353,7 @@ public class SettingsActivity extends AppCompatActivity {
                 prefs.setVaultBiometricEnabled(v);
             }
         });
-        addI(R.drawable.ic_info, "Offline Engine Info", "Arch Player v3.0 • 100% Offline • LibVLC + MediaCodec");
+        addI(R.drawable.ic_info, "Offline Engine Info", "Zynk Player v3.0 • 100% Offline • LibVLC + MediaCodec");
         addA(R.drawable.ic_info, "View last crash log", "Check diagnostic engine log", "View", () -> UiHelper.showDialog(UiHelper.dialogBuilder(this)
                 .setTitle("Last Crash Log")
                 .setMessage(prefs.getLastCrash())

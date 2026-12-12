@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Arch Player"
+rootProject.name = "Zynk Player"
 
 include(":app")
