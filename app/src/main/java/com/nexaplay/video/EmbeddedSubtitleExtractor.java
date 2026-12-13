@@ -24,13 +24,20 @@ import androidx.media3.extractor.SeekMap;
 import androidx.media3.extractor.TrackOutput;
 import androidx.media3.extractor.text.CueDecoder;
 import androidx.media3.extractor.text.CuesWithTiming;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -49,7 +56,7 @@ public final class EmbeddedSubtitleExtractor {
         public boolean isBitmap = false;
         private final ArrayList<SubtitleCueParser.Cue> cues = new ArrayList<>();
 
-        ExtractedTrack(int ordinal, int containerTrackId) {
+        public ExtractedTrack(int ordinal, int containerTrackId) {
             this.ordinal = ordinal;
             this.containerTrackId = containerTrackId;
         }
@@ -70,6 +77,10 @@ public final class EmbeddedSubtitleExtractor {
 
         public synchronized int getCueCount() {
             return cues.size();
+        }
+
+        public synchronized List<SubtitleCueParser.Cue> getCuesSnapshot() {
+            return new ArrayList<>(cues);
         }
 
         @Nullable
@@ -93,6 +104,10 @@ public final class EmbeddedSubtitleExtractor {
         }
     }
 
+    private static final String SUB_CACHE_DIR = "sub_cache";
+    private static final long MAX_CACHE_BYTES = 24L * 1024L * 1024L;
+    private static final int CACHE_FORMAT_VERSION = 1;
+
     private static final ExecutorService EXTRACTOR_EXEC = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "NexaSubExtractor");
         t.setDaemon(true);
@@ -109,14 +124,179 @@ public final class EmbeddedSubtitleExtractor {
             @NonNull Listener listener) {
         final Context appCtx = ctx.getApplicationContext();
         final ExtractionHandle handle = new ExtractionHandle();
+        if (playPath.startsWith(VaultCipherDataSource.SCHEME + "://")) {
+            return handle;
+        }
         EXTRACTOR_EXEC.execute(() -> {
             if (handle.isCancelled()) return;
+            File cacheDir = new File(appCtx.getCacheDir(), SUB_CACHE_DIR);
+            File cacheFile = resolveCacheFile(cacheDir, playPath);
+            if (cacheFile != null && cacheFile.isFile()) {
+                List<ExtractedTrack> cached = readCacheFile(cacheFile);
+                if (cached != null) {
+                    if (!handle.isCancelled()) {
+                        listener.onTracksDiscovered(new ArrayList<>(cached));
+                        listener.onExtractionCompleted(new ArrayList<>(cached));
+                    }
+                    return;
+                }
+            }
             List<ExtractedTrack> tracks = extractBlocking(appCtx, playPath, handle, listener);
             if (!handle.isCancelled()) {
+                if (cacheFile != null) {
+                    writeCacheFile(cacheFile, tracks);
+                    trimCacheIfNeeded(cacheDir, MAX_CACHE_BYTES);
+                }
                 listener.onExtractionCompleted(tracks);
             }
         });
         return handle;
+    }
+
+    @Nullable
+    static File resolveCacheFile(@Nullable File cacheDir, @Nullable String playPath) {
+        if (cacheDir == null || playPath == null || playPath.isEmpty()) return null;
+        long size = 0L;
+        long mtime = 0L;
+        if (!playPath.startsWith("content://")) {
+            File f = new File(playPath);
+            if (f.isFile()) {
+                size = f.length();
+                mtime = f.lastModified();
+            }
+        }
+        return cacheFileForKey(cacheDir, buildCacheKey(playPath, size, mtime));
+    }
+
+    static String buildCacheKey(@NonNull String playPath, long size, long lastModified) {
+        String raw = playPath + "|" + size + "|" + lastModified;
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(hash.length * 2);
+            for (byte b : hash) {
+                sb.append(Character.forDigit((b >>> 4) & 0xF, 16));
+                sb.append(Character.forDigit(b & 0xF, 16));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return Integer.toHexString(raw.hashCode());
+        }
+    }
+
+    static File cacheFileForKey(@NonNull File cacheDir, @NonNull String key) {
+        if (!cacheDir.exists()) cacheDir.mkdirs();
+        return new File(cacheDir, key + ".subcache");
+    }
+
+    @Nullable
+    static List<ExtractedTrack> readCacheFile(@NonNull File cacheFile) {
+        if (!cacheFile.isFile()) return null;
+        try (FileInputStream fis = new FileInputStream(cacheFile)) {
+            byte[] buf = new byte[(int) Math.min(cacheFile.length(), 8 * 1024 * 1024L)];
+            int read = 0;
+            while (read < buf.length) {
+                int n = fis.read(buf, read, buf.length - read);
+                if (n < 0) break;
+                read += n;
+            }
+            String jsonStr = new String(buf, 0, read, StandardCharsets.UTF_8);
+            JSONObject root = new JSONObject(jsonStr);
+            if (root.optInt("v", 0) != CACHE_FORMAT_VERSION) return null;
+            if (root.optBoolean("none", false)) {
+                return new ArrayList<>();
+            }
+            JSONArray tracksArr = root.optJSONArray("tracks");
+            if (tracksArr == null) return null;
+            ArrayList<ExtractedTrack> out = new ArrayList<>(tracksArr.length());
+            for (int i = 0; i < tracksArr.length(); i++) {
+                JSONObject tj = tracksArr.getJSONObject(i);
+                ExtractedTrack t = new ExtractedTrack(
+                        tj.optInt("ord", i),
+                        tj.optInt("cid", -1));
+                t.language = tj.optString("lang", "");
+                t.label = tj.optString("label", "");
+                t.mimeType = tj.optString("mime", "");
+                t.isBitmap = tj.optBoolean("bitmap", false);
+                JSONArray cuesArr = tj.optJSONArray("cues");
+                if (cuesArr != null) {
+                    for (int c = 0; c < cuesArr.length(); c++) {
+                        JSONObject cj = cuesArr.getJSONObject(c);
+                        t.addCue(new SubtitleCueParser.Cue(
+                                cj.optLong("s", 0L),
+                                cj.optLong("e", 0L),
+                                cj.optString("t", "")));
+                    }
+                }
+                out.add(t);
+            }
+            cacheFile.setLastModified(System.currentTimeMillis());
+            return out;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    static boolean writeCacheFile(@NonNull File cacheFile, @NonNull List<ExtractedTrack> tracks) {
+        try {
+            File parent = cacheFile.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            JSONObject root = new JSONObject();
+            root.put("v", CACHE_FORMAT_VERSION);
+            boolean anyTextTrack = false;
+            for (ExtractedTrack t : tracks) {
+                if (!t.isBitmap) {
+                    anyTextTrack = true;
+                    break;
+                }
+            }
+            root.put("none", !anyTextTrack);
+            JSONArray tracksArr = new JSONArray();
+            for (ExtractedTrack t : tracks) {
+                JSONObject tj = new JSONObject();
+                tj.put("ord", t.ordinal);
+                tj.put("cid", t.containerTrackId);
+                tj.put("lang", t.language);
+                tj.put("label", t.label);
+                tj.put("mime", t.mimeType);
+                tj.put("bitmap", t.isBitmap);
+                JSONArray cuesArr = new JSONArray();
+                for (SubtitleCueParser.Cue cue : t.getCuesSnapshot()) {
+                    JSONObject cj = new JSONObject();
+                    cj.put("s", cue.startMs);
+                    cj.put("e", cue.endMs);
+                    cj.put("t", cue.text);
+                    cuesArr.put(cj);
+                }
+                tj.put("cues", cuesArr);
+                tracksArr.put(tj);
+            }
+            root.put("tracks", tracksArr);
+            byte[] bytes = root.toString().getBytes(StandardCharsets.UTF_8);
+            File tmp = new File(cacheFile.getParentFile(), cacheFile.getName() + ".tmp");
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                fos.write(bytes);
+                fos.flush();
+            }
+            if (cacheFile.exists()) cacheFile.delete();
+            return tmp.renameTo(cacheFile);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    static void trimCacheIfNeeded(@Nullable File cacheDir, long maxBytes) {
+        if (cacheDir == null || !cacheDir.isDirectory()) return;
+        File[] files = cacheDir.listFiles((d, name) -> name.endsWith(".subcache"));
+        if (files == null || files.length == 0) return;
+        long total = 0L;
+        for (File f : files) total += f.length();
+        if (total <= maxBytes) return;
+        Arrays.sort(files, Comparator.comparingLong(File::lastModified));
+        for (File f : files) {
+            if (total <= maxBytes) break;
+            long len = f.length();
+            if (f.delete()) total -= len;
+        }
     }
 
     @NonNull

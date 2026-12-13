@@ -115,6 +115,31 @@ public final class MediaProbeHelper {
 
     private MediaProbeHelper() {}
 
+    public static ProbeInfo probeMediaDataSource(android.media.MediaDataSource dataSource) {
+        ProbeInfo info = new ProbeInfo();
+        if (dataSource == null) return info;
+        MediaExtractor extractor = new MediaExtractor();
+        try {
+            extractor.setDataSource(dataSource);
+            extractTracksFromExtractor(extractor, info);
+        } catch (Exception ignored) {
+        } finally {
+            try { extractor.release(); } catch (Exception ignored) {}
+        }
+        if ((info.hasVideo && (info.width <= 0 || info.height <= 0)) || info.durationMs <= 0 || (!info.hasVideo && !info.hasAudio)) {
+            MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+            try {
+                mmr.setDataSource(dataSource);
+                fillFromMetadataRetriever(mmr, info);
+            } catch (Exception ignored) {
+            } finally {
+                try { mmr.release(); } catch (Exception ignored) {}
+            }
+        }
+        normalizeRotationDimensions(info);
+        return info;
+    }
+
     public static ProbeInfo probeMedia(Context ctx, String path) {
         ProbeInfo info = new ProbeInfo();
         if (path == null || path.isEmpty()) return info;
@@ -126,45 +151,7 @@ public final class MediaProbeHelper {
             } else {
                 extractor.setDataSource(path);
             }
-            int count = extractor.getTrackCount();
-            for (int i = 0; i < count; i++) {
-                MediaFormat fmt = extractor.getTrackFormat(i);
-                String mime = fmt.getString(MediaFormat.KEY_MIME);
-                if (mime == null) continue;
-                if (mime.startsWith("video/") && !info.hasVideo) {
-                    info.hasVideo = true;
-                    info.videoMime = mime;
-                    info.videoCodec = friendlyCodec(mime);
-                    if (fmt.containsKey(MediaFormat.KEY_WIDTH)) info.width = fmt.getInteger(MediaFormat.KEY_WIDTH);
-                    if (fmt.containsKey(MediaFormat.KEY_HEIGHT)) info.height = fmt.getInteger(MediaFormat.KEY_HEIGHT);
-                    if (fmt.containsKey("rotation-degrees")) info.rotation = fmt.getInteger("rotation-degrees");
-                    if (fmt.containsKey(MediaFormat.KEY_FRAME_RATE)) {
-                        try { info.frameRate = fmt.getFloat(MediaFormat.KEY_FRAME_RATE); }
-                        catch (Exception e) { info.frameRate = fmt.getInteger(MediaFormat.KEY_FRAME_RATE); }
-                    }
-                    if (fmt.containsKey(MediaFormat.KEY_PROFILE)) {
-                        info.videoProfile = fmt.getInteger(MediaFormat.KEY_PROFILE);
-                    }
-                    if (fmt.containsKey(MediaFormat.KEY_BIT_RATE)) {
-                        info.bitrate = Math.max(info.bitrate, fmt.getInteger(MediaFormat.KEY_BIT_RATE));
-                    }
-                    if (fmt.containsKey(MediaFormat.KEY_DURATION)) {
-                        info.durationMs = Math.max(info.durationMs, fmt.getLong(MediaFormat.KEY_DURATION) / 1000L);
-                    }
-                } else if (mime.startsWith("audio/") && !info.hasAudio) {
-                    info.hasAudio = true;
-                    info.audioMime = mime;
-                    info.audioCodec = friendlyCodec(mime);
-                    if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) info.audioChannels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
-                    if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) info.audioSampleRate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE);
-                    if (fmt.containsKey(MediaFormat.KEY_BIT_RATE) && info.bitrate <= 0) {
-                        info.bitrate = fmt.getInteger(MediaFormat.KEY_BIT_RATE);
-                    }
-                    if (fmt.containsKey(MediaFormat.KEY_DURATION)) {
-                        info.durationMs = Math.max(info.durationMs, fmt.getLong(MediaFormat.KEY_DURATION) / 1000L);
-                    }
-                }
-            }
+            extractTracksFromExtractor(extractor, info);
         } catch (Exception ignored) {
         } finally {
             try { extractor.release(); } catch (Exception ignored) {}
@@ -179,42 +166,92 @@ public final class MediaProbeHelper {
                 } else {
                     mmr.setDataSource(path);
                 }
-                String hv = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO);
-                String ha = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO);
-                if ("yes".equalsIgnoreCase(hv)) info.hasVideo = true;
-                if ("yes".equalsIgnoreCase(ha)) info.hasAudio = true;
-
-                String sw = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
-                String sh = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
-                String rot = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
-                String sdur = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
-                String sbr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE);
-
-                if (sw != null && sh != null && info.width <= 0 && info.height <= 0) {
-                    info.width = Integer.parseInt(sw.trim());
-                    info.height = Integer.parseInt(sh.trim());
-                }
-                if (rot != null && info.rotation == 0) {
-                    info.rotation = Math.abs(Integer.parseInt(rot.trim())) % 360;
-                }
-                if (sdur != null && info.durationMs <= 0) {
-                    info.durationMs = Long.parseLong(sdur.trim());
-                }
-                if (sbr != null && info.bitrate <= 0) {
-                    info.bitrate = Integer.parseInt(sbr.trim());
-                }
+                fillFromMetadataRetriever(mmr, info);
             } catch (Exception ignored) {
             } finally {
                 try { mmr.release(); } catch (Exception ignored) {}
             }
         }
 
+        normalizeRotationDimensions(info);
+        return info;
+    }
+
+    private static void extractTracksFromExtractor(MediaExtractor extractor, ProbeInfo info) {
+        int count = extractor.getTrackCount();
+        for (int i = 0; i < count; i++) {
+            MediaFormat fmt = extractor.getTrackFormat(i);
+            String mime = fmt.getString(MediaFormat.KEY_MIME);
+            if (mime == null) continue;
+            if (mime.startsWith("video/") && !info.hasVideo) {
+                info.hasVideo = true;
+                info.videoMime = mime;
+                info.videoCodec = friendlyCodec(mime);
+                if (fmt.containsKey(MediaFormat.KEY_WIDTH)) info.width = fmt.getInteger(MediaFormat.KEY_WIDTH);
+                if (fmt.containsKey(MediaFormat.KEY_HEIGHT)) info.height = fmt.getInteger(MediaFormat.KEY_HEIGHT);
+                if (fmt.containsKey("rotation-degrees")) info.rotation = fmt.getInteger("rotation-degrees");
+                if (fmt.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                    try { info.frameRate = fmt.getFloat(MediaFormat.KEY_FRAME_RATE); }
+                    catch (Exception e) { info.frameRate = fmt.getInteger(MediaFormat.KEY_FRAME_RATE); }
+                }
+                if (fmt.containsKey(MediaFormat.KEY_PROFILE)) {
+                    info.videoProfile = fmt.getInteger(MediaFormat.KEY_PROFILE);
+                }
+                if (fmt.containsKey(MediaFormat.KEY_BIT_RATE)) {
+                    info.bitrate = Math.max(info.bitrate, fmt.getInteger(MediaFormat.KEY_BIT_RATE));
+                }
+                if (fmt.containsKey(MediaFormat.KEY_DURATION)) {
+                    info.durationMs = Math.max(info.durationMs, fmt.getLong(MediaFormat.KEY_DURATION) / 1000L);
+                }
+            } else if (mime.startsWith("audio/") && !info.hasAudio) {
+                info.hasAudio = true;
+                info.audioMime = mime;
+                info.audioCodec = friendlyCodec(mime);
+                if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) info.audioChannels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+                if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) info.audioSampleRate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                if (fmt.containsKey(MediaFormat.KEY_BIT_RATE) && info.bitrate <= 0) {
+                    info.bitrate = fmt.getInteger(MediaFormat.KEY_BIT_RATE);
+                }
+                if (fmt.containsKey(MediaFormat.KEY_DURATION)) {
+                    info.durationMs = Math.max(info.durationMs, fmt.getLong(MediaFormat.KEY_DURATION) / 1000L);
+                }
+            }
+        }
+    }
+
+    private static void fillFromMetadataRetriever(MediaMetadataRetriever mmr, ProbeInfo info) {
+        String hv = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO);
+        String ha = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO);
+        if ("yes".equalsIgnoreCase(hv)) info.hasVideo = true;
+        if ("yes".equalsIgnoreCase(ha)) info.hasAudio = true;
+
+        String sw = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
+        String sh = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+        String rot = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
+        String sdur = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+        String sbr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE);
+
+        if (sw != null && sh != null && info.width <= 0 && info.height <= 0) {
+            info.width = Integer.parseInt(sw.trim());
+            info.height = Integer.parseInt(sh.trim());
+        }
+        if (rot != null && info.rotation == 0) {
+            info.rotation = Math.abs(Integer.parseInt(rot.trim())) % 360;
+        }
+        if (sdur != null && info.durationMs <= 0) {
+            info.durationMs = Long.parseLong(sdur.trim());
+        }
+        if (sbr != null && info.bitrate <= 0) {
+            info.bitrate = Integer.parseInt(sbr.trim());
+        }
+    }
+
+    private static void normalizeRotationDimensions(ProbeInfo info) {
         if (info.rotation == 90 || info.rotation == 270) {
             int tmp = info.width;
             info.width = info.height;
             info.height = tmp;
         }
-        return info;
     }
 
     /**

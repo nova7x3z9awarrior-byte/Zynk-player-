@@ -12,6 +12,13 @@
         android:layout_height="match_parent"
         android:clipChildren="false">
 
+        <SurfaceView
+            android:id="@+id/exoSurfaceView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_gravity="center"
+            android:visibility="gone" />
+
         <TextureView
             android:id="@+id/exoTextureView"
             android:layout_width="match_parent"
@@ -48,39 +55,6 @@
         android:maxWidth="620dp"
         android:visibility="gone" />
 
-    <LinearLayout
-        android:id="@+id/topHudPill"
-        android:layout_width="wrap_content"
-        android:layout_height="28dp"
-        android:layout_alignParentTop="true"
-        android:layout_centerHorizontal="true"
-        android:layout_marginTop="16dp"
-        android:background="@drawable/bg_top_hud_pill"
-        android:elevation="0dp"
-        android:gravity="center"
-        android:minWidth="56dp"
-        android:orientation="horizontal"
-        android:paddingHorizontal="10dp"
-        android:visibility="gone">
-
-        <ImageView
-            android:id="@+id/ivTopHudIcon"
-            android:layout_width="14dp"
-            android:layout_height="14dp"
-            android:contentDescription="@null"
-            android:src="@drawable/ic_volume" />
-
-        <TextView
-            android:id="@+id/tvTopHudPercent"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="5dp"
-            android:fontFamily="@font/inter"
-            android:text="100%"
-            android:textColor="#FFFFFF"
-            android:textSize="11.5sp"
-            android:textStyle="bold" />
-    </LinearLayout>
 
     <LinearLayout
         android:id="@+id/seekHudContainer"
@@ -465,22 +439,23 @@
 
                 <LinearLayout
                     android:id="@+id/btnFloatSpeed"
-                    android:layout_width="wrap_content"
+                    android:layout_width="34dp"
                     android:layout_height="34dp"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/bg_player_btn_press"
                     android:clickable="true"
                     android:contentDescription="@string/cd_speed"
                     android:focusable="true"
-                    android:gravity="center_vertical"
+                    android:gravity="center"
                     android:orientation="horizontal"
-                    android:paddingHorizontal="6dp">
+                    android:padding="7dp">
 
                     <ImageView
                         android:id="@+id/ivFloatSpeedIcon"
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
                         android:contentDescription="@null"
+                        android:scaleType="fitCenter"
                         android:src="@drawable/ic_speed_gauge"
                         android:tint="#E6F8F8F8" />
 
@@ -488,12 +463,12 @@
                         android:id="@+id/tvSpeedLabel"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="3dp"
                         android:fontFamily="@font/inter"
                         android:text="1x"
                         android:textColor="#FF4D1A"
                         android:textSize="10.5sp"
-                        android:textStyle="bold" />
+                        android:textStyle="bold"
+                        android:visibility="gone" />
                 </LinearLayout>
 
                 <ImageView
@@ -506,7 +481,7 @@
                     android:contentDescription="@string/cd_playback_settings"
                     android:focusable="true"
                     android:padding="7dp"
-                    android:src="@drawable/ic_player_tools_sliders"
+                    android:src="@drawable/ic_tools_play_gear"
                     android:tint="#E6F8F8F8" />
             </LinearLayout>
 
@@ -630,6 +605,7 @@
                         android:layout_marginHorizontal="22dp"
                         android:clickable="true"
                         android:contentDescription="@string/cd_play_pause"
+                        android:elevation="3dp"
                         android:focusable="true"
                         android:padding="12dp"
                         android:src="@drawable/ic_pause"
@@ -664,6 +640,40 @@
             </RelativeLayout>
         </LinearLayout>
     </RelativeLayout>
+
+    <LinearLayout
+        android:id="@+id/topHudPill"
+        android:layout_width="wrap_content"
+        android:layout_height="30dp"
+        android:layout_alignParentTop="true"
+        android:layout_centerHorizontal="true"
+        android:layout_marginTop="96dp"
+        android:background="@drawable/bg_top_hud_pill"
+        android:elevation="6dp"
+        android:gravity="center"
+        android:minWidth="60dp"
+        android:orientation="horizontal"
+        android:paddingHorizontal="12dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/ivTopHudIcon"
+            android:layout_width="14dp"
+            android:layout_height="14dp"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_volume" />
+
+        <TextView
+            android:id="@+id/tvTopHudPercent"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="5dp"
+            android:fontFamily="@font/inter"
+            android:text="100%"
+            android:textColor="#FFFFFF"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 
     <!-- 3-Part Interactive Start Over Pill (rendered above controlsOverlay) -->
     <LinearLayout

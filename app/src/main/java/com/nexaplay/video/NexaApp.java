@@ -8,6 +8,7 @@ public class NexaApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        com.nexaplay.video.data.ZynkMediaRepository.getInstance(this).warmupAsync();
         Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
             try {

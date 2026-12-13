@@ -11,9 +11,12 @@ import java.util.Set;
 
 public class PrefsManager {
     private final SharedPreferences p;
+    private final com.nexaplay.video.data.ZynkMediaRepository repo;
 
     public PrefsManager(Context ctx) {
-        p = ctx.getApplicationContext().getSharedPreferences("nexa_cfg", Context.MODE_PRIVATE);
+        Context appCtx = ctx.getApplicationContext();
+        p = appCtx.getSharedPreferences("nexa_cfg", Context.MODE_PRIVATE);
+        repo = com.nexaplay.video.data.ZynkMediaRepository.getInstance(appCtx);
     }
 
     public SharedPreferences raw() { return p; }
@@ -311,12 +314,13 @@ public class PrefsManager {
     }
     public int getFileDecoderMode(String path) {
         if (path == null) return -1;
+        Integer stored = repo.getFileDecoderMode(path);
+        if (stored != null) return stored;
         return p.getInt("fdec_" + path.hashCode(), -1);
     }
     public void setFileDecoderMode(String path, int mode) {
         if (path == null) return;
-        if (mode < 0) p.edit().remove("fdec_" + path.hashCode()).apply();
-        else p.edit().putInt("fdec_" + path.hashCode(), mode).apply();
+        repo.setFileDecoderMode(path, mode);
     }
 
     // --- Privacy, Sleep, Library Filters ---
@@ -332,35 +336,38 @@ public class PrefsManager {
 
     public void savePosition(String path, long pos) {
         if (path == null) return;
-        p.edit().putLong("pos_" + path.hashCode(), pos).apply();
-        if (pos > 3000L) setCompleted(path, false);
+        repo.savePosition(path, pos);
     }
 
     public long getPosition(String path) {
         if (path == null) return 0L;
+        Long stored = repo.getPosition(path);
+        if (stored != null) return stored;
         return p.getLong("pos_" + path.hashCode(), 0);
     }
 
     public String getSavedAudioTrackSpec(String path) {
         if (path == null) return null;
+        String stored = repo.getSavedAudioTrackSpec(path);
+        if (stored != null) return stored;
         return p.getString("aud_trk_" + path.hashCode(), null);
     }
 
     public void saveAudioTrackSpec(String path, String spec) {
         if (path == null) return;
-        if (spec == null || spec.isEmpty()) p.edit().remove("aud_trk_" + path.hashCode()).apply();
-        else p.edit().putString("aud_trk_" + path.hashCode(), spec).apply();
+        repo.saveAudioTrackSpec(path, spec);
     }
 
     public String getSavedSubTrackSpec(String path) {
         if (path == null) return null;
+        String stored = repo.getSavedSubTrackSpec(path);
+        if (stored != null) return stored;
         return p.getString("sub_trk_" + path.hashCode(), null);
     }
 
     public void saveSubTrackSpec(String path, String spec) {
         if (path == null) return;
-        if (spec == null || spec.isEmpty()) p.edit().remove("sub_trk_" + path.hashCode()).apply();
-        else p.edit().putString("sub_trk_" + path.hashCode(), spec).apply();
+        repo.saveSubTrackSpec(path, spec);
     }
 
     public boolean isInitialScanDone() {
@@ -373,84 +380,75 @@ public class PrefsManager {
 
     public void markWatched(String path) {
         if (path == null) return;
-        Set<String> s = new HashSet<>(p.getStringSet("watched", new HashSet<>()));
-        s.add(path);
-        p.edit().putStringSet("watched", s).apply();
+        repo.markWatched(path);
     }
 
     public Set<String> getWatchedSnapshot() {
+        if (repo.isHydrated()) return repo.getWatchedSnapshot();
         Set<String> s = p.getStringSet("watched", null);
         return s == null ? new HashSet<>() : new HashSet<>(s);
     }
 
     public boolean isWatched(String path) {
         if (path == null) return false;
+        Boolean w = repo.isWatched(path);
+        if (w != null) return w;
         Set<String> s = p.getStringSet("watched", null);
         return s != null && s.contains(path);
     }
 
     public void setCompleted(String path, boolean completed) {
         if (path == null) return;
-        Set<String> s = new HashSet<>(p.getStringSet("completed_paths", new HashSet<>()));
-        if (completed) {
-            s.add(path);
-            markWatched(path);
-        } else {
-            s.remove(path);
-        }
-        p.edit().putStringSet("completed_paths", s).apply();
+        repo.setCompleted(path, completed);
     }
 
     public boolean isCompleted(String path) {
         if (path == null) return false;
+        Boolean c = repo.isCompleted(path);
+        if (c != null) return c;
         Set<String> s = p.getStringSet("completed_paths", null);
         return s != null && s.contains(path);
     }
 
     public Set<String> getCompletedSnapshot() {
+        if (repo.isHydrated()) return repo.getCompletedSnapshot();
         Set<String> s = p.getStringSet("completed_paths", null);
         return s == null ? new HashSet<>() : new HashSet<>(s);
     }
 
     public void saveLastPlayedEpoch(String path, long epochMs) {
         if (path == null) return;
-        p.edit().putLong("lp_" + path.hashCode(), epochMs).apply();
+        repo.saveLastPlayedEpoch(path, epochMs);
     }
 
     public long getLastPlayedEpoch(String path) {
         if (path == null) return 0L;
+        Long lp = repo.getLastPlayedEpoch(path);
+        if (lp != null) return lp;
         return p.getLong("lp_" + path.hashCode(), 0L);
     }
 
     // --- Bookmarks ---
     public ArrayList<BookmarkItem> getBookmarks(String path) {
         if (path == null) return new ArrayList<>();
+        ArrayList<BookmarkItem> fromRepo = repo.getBookmarks(path);
+        if (!fromRepo.isEmpty() || repo.isHydrated()) return fromRepo;
         return parseBookmarksJson(p.getString("bm_" + path.hashCode(), "[]"));
     }
 
     public void addBookmark(String path, long posMs, String label) {
         if (path == null) return;
-        ArrayList<BookmarkItem> list = getBookmarks(path);
-        list.add(new BookmarkItem(Math.max(0L, posMs), label == null || label.trim().isEmpty() ? "Bookmark" : label.trim(), System.currentTimeMillis()));
-        p.edit().putString("bm_" + path.hashCode(), serializeBookmarksJson(list)).apply();
+        repo.addBookmark(path, posMs, label);
     }
 
     public void updateBookmarkLabel(String path, int idx, String label) {
         if (path == null) return;
-        ArrayList<BookmarkItem> list = getBookmarks(path);
-        if (idx >= 0 && idx < list.size()) {
-            list.get(idx).label = label == null || label.trim().isEmpty() ? "Bookmark" : label.trim();
-            p.edit().putString("bm_" + path.hashCode(), serializeBookmarksJson(list)).apply();
-        }
+        repo.updateBookmarkLabel(path, idx, label);
     }
 
     public void removeBookmark(String path, int idx) {
         if (path == null) return;
-        ArrayList<BookmarkItem> list = getBookmarks(path);
-        if (idx >= 0 && idx < list.size()) {
-            list.remove(idx);
-            p.edit().putString("bm_" + path.hashCode(), serializeBookmarksJson(list)).apply();
-        }
+        repo.removeBookmark(path, idx);
     }
 
     static ArrayList<BookmarkItem> parseBookmarksJson(String raw) {
@@ -703,23 +701,16 @@ public class PrefsManager {
     }
 
     public void addHistory(String path, String title) {
+        if (path == null) return;
         p.edit().putString("last_title", title).apply();
-        saveLastPlayedEpoch(path, System.currentTimeMillis());
-        String cur = p.getString("history", "");
-        StringBuilder sb = new StringBuilder(path);
-        int count = 1;
-        for (String item : cur.split("\\|\\|")) {
-            if (!item.isEmpty() && !item.equals(path) && count < 60) {
-                sb.append("||").append(item);
-                count++;
-            }
-        }
-        p.edit().putString("history", sb.toString()).apply();
+        repo.addHistory(path, title != null ? title : "");
     }
 
     public String getLastTitle() { return p.getString("last_title", "Resume"); }
 
     public String[] getHistoryPaths() {
+        String[] fromRepo = repo.getHistoryPaths();
+        if (fromRepo.length > 0 || repo.isHydrated()) return fromRepo;
         String cur = p.getString("history", "");
         return cur.isEmpty() ? new String[0] : cur.split("\\|\\|");
     }
@@ -785,5 +776,8 @@ public class PrefsManager {
     }
 
     public String getLastCrash() { return p.getString("last_crash", "No crashes recorded"); }
-    public void resetAll() { p.edit().clear().apply(); }
+    public void resetAll() {
+        p.edit().clear().apply();
+        repo.clearPlaybackData();
+    }
 }

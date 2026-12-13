@@ -126,51 +126,19 @@ public class VaultManager {
     }
 
     private File getPublicVaultDir() {
-        File d = new File(Environment.getExternalStorageDirectory(), ".NexaVault");
-        if (!d.exists()) { d.mkdirs(); try { new File(d, ".nomedia").createNewFile(); } catch (Exception ignored) {} }
-        return d;
-    }
-
-    private boolean hasAllFiles() {
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager();
+        // Legacy read/restore lookup only (new files are stored exclusively in app-private filesDir/vault)
+        return new File(Environment.getExternalStorageDirectory(), ".NexaVault");
     }
 
     public boolean encryptIntoVault(VideoItem item) {
         if (item == null || item.path == null || item.path.startsWith("content://")) return false;
         File src = new File(item.path);
         if (!src.isFile()) return false;
-        if (hasAllFiles()) {
-            String vName = "v_" + UUID.randomUUID().toString().replace("-", "") + ".nexa";
-            File dst = new File(getPublicVaultDir(), vName);
-            if (src.renameTo(dst)) {
-                try {
-                    int hdrLen = (int) Math.min(dst.length(), HEADER_ENC_BYTES);
-                    byte[] plain = new byte[hdrLen];
-                    try (RandomAccessFile raf = new RandomAccessFile(dst, "rw")) {
-                        raf.readFully(plain);
-                        Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-                        c.init(Cipher.ENCRYPT_MODE, getOrCreateGcmKey());
-                        byte[] iv = c.getIV(), enc = c.doFinal(plain);
-                        try (DataOutputStream dos = new DataOutputStream(new FileOutputStream(new File(getVaultDir(), vName + ".hdr")))) {
-                            dos.write(MAGIC_V4);
-                            dos.writeInt(hdrLen);
-                            dos.writeByte(iv.length);
-                            dos.write(iv);
-                            dos.writeInt(enc.length);
-                            dos.write(enc);
-                        }
-                        byte[] noise = new byte[hdrLen];
-                        ThreadLocalRandom.current().nextBytes(noise);
-                        raf.seek(0);
-                        raf.write(noise);
-                    }
-                    saveMeta(item, vName);
-                    MediaScannerConnection.scanFile(context, new String[]{item.path}, null, null);
-                    return true;
-                } catch (Exception e) { dst.renameTo(src); }
-            }
+        boolean ok = encryptFastHeaderContainer(item, src, true);
+        if (ok) {
+            MediaScannerConnection.scanFile(context, new String[]{item.path}, null, null);
         }
-        return encryptFastHeaderContainer(item, src, true);
+        return ok;
     }
 
     public boolean encryptImportedFile(VideoItem item, File srcCopy) {
@@ -232,29 +200,125 @@ public class VaultManager {
         }
     }
 
-    public File getPlayableFile(VideoItem item) {
-        File pub = new File(getPublicVaultDir(), item.vaultFileName);
-        File hdr = new File(getVaultDir(), item.vaultFileName + ".hdr");
-        if (pub.isFile() && hdr.isFile()) return restoreHeaderInPlace(pub, hdr) ? pub : null;
-        return decryptToTemp(item);
+    public VaultCipherDataSource.StreamReader openStreamReader(String vaultFileName) {
+        if (vaultFileName == null || vaultFileName.isEmpty()) return null;
+        try {
+            File pub = new File(getPublicVaultDir(), vaultFileName);
+            File hdr = new File(getVaultDir(), vaultFileName + ".hdr");
+            if (pub.isFile() && hdr.isFile()) {
+                try (DataInputStream dis = new DataInputStream(new FileInputStream(hdr))) {
+                    byte[] m = new byte[4];
+                    dis.readFully(m);
+                    if (Arrays.equals(m, MAGIC_V4)) {
+                        int hdrLen = dis.readInt(), ivLen = dis.readUnsignedByte();
+                        byte[] iv = new byte[ivLen];
+                        dis.readFully(iv);
+                        int encLen = dis.readInt();
+                        byte[] enc = new byte[encLen];
+                        dis.readFully(enc);
+                        Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+                        c.init(Cipher.DECRYPT_MODE, getOrCreateGcmKey(), new GCMParameterSpec(128, iv));
+                        byte[] plain = c.doFinal(enc);
+                        byte[] exactHdr = plain.length == hdrLen ? plain : Arrays.copyOf(plain, Math.min(plain.length, hdrLen));
+                        long tailLen = Math.max(0L, pub.length() - exactHdr.length);
+                        return new VaultCipherDataSource.HeaderSplitReader(exactHdr, pub, exactHdr.length, tailLen);
+                    }
+                }
+            }
+
+            File src = new File(getVaultDir(), vaultFileName);
+            if (!src.isFile()) return null;
+            try (FileInputStream fis = new FileInputStream(src)) {
+                byte[] magic = new byte[4];
+                if (fis.read(magic) != 4) return null;
+                if (Arrays.equals(magic, MAGIC_H2)) {
+                    DataInputStream dis = new DataInputStream(fis);
+                    int plainHdrLen = dis.readInt();
+                    int ivLen = dis.readUnsignedByte();
+                    byte[] iv = new byte[ivLen];
+                    dis.readFully(iv);
+                    int encLen = dis.readInt();
+                    byte[] enc = new byte[encLen];
+                    dis.readFully(enc);
+                    long dataOffset = 4L + 4L + 1L + ivLen + 4L + encLen;
+                    Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+                    c.init(Cipher.DECRYPT_MODE, getOrCreateGcmKey(), new GCMParameterSpec(128, iv));
+                    byte[] plainHdr = c.doFinal(enc);
+                    byte[] exactHdr = plainHdr.length == plainHdrLen
+                            ? plainHdr : Arrays.copyOf(plainHdr, Math.min(plainHdr.length, plainHdrLen));
+                    long tailLen = Math.max(0L, src.length() - dataOffset);
+                    return new VaultCipherDataSource.HeaderSplitReader(exactHdr, src, dataOffset, tailLen);
+                } else if (Arrays.equals(magic, new byte[]{'N', 'X', 'C', '1'})) {
+                    byte[] iv = new byte[16];
+                    if (fis.read(iv) != 16) return null;
+                    return new VaultCipherDataSource.CtrStreamReader(src, getFastMasterKey(), iv);
+                } else if (Arrays.equals(magic, MAGIC_V3)) {
+                    return new VaultCipherDataSource.ChunkedGcmReader(src, getOrCreateGcmKey());
+                }
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    public android.media.MediaDataSource openMediaDataSource(VideoItem item) {
+        if (item == null || item.vaultFileName == null) return null;
+        final VaultCipherDataSource.StreamReader reader = openStreamReader(item.vaultFileName);
+        if (reader == null) return null;
+        return new android.media.MediaDataSource() {
+            @Override
+            public int readAt(long position, byte[] buffer, int offset, int size) throws java.io.IOException {
+                int n = reader.readAt(position, buffer, offset, size);
+                return n < 0 ? -1 : n;
+            }
+
+            @Override
+            public long getSize() {
+                return reader.length();
+            }
+
+            @Override
+            public void close() throws java.io.IOException {
+                reader.close();
+            }
+        };
+    }
+
+    public android.os.ParcelFileDescriptor openStreamingPipe(VideoItem item) {
+        if (item == null || item.vaultFileName == null) return null;
+        final VaultCipherDataSource.StreamReader reader = openStreamReader(item.vaultFileName);
+        if (reader == null) return null;
+        try {
+            android.os.ParcelFileDescriptor[] pipe = android.os.ParcelFileDescriptor.createPipe();
+            final android.os.ParcelFileDescriptor readSide = pipe[0];
+            final android.os.ParcelFileDescriptor writeSide = pipe[1];
+            Thread feeder = new Thread(() -> {
+                try (java.io.FileOutputStream out = new android.os.ParcelFileDescriptor.AutoCloseOutputStream(writeSide)) {
+                    byte[] buf = new byte[65536];
+                    long pos = 0L;
+                    long total = reader.length();
+                    while (pos < total) {
+                        int n = reader.readAt(pos, buf, 0, buf.length);
+                        if (n <= 0) break;
+                        out.write(buf, 0, n);
+                        pos += n;
+                    }
+                    out.flush();
+                } catch (Exception ignored) {
+                } finally {
+                    try { reader.close(); } catch (Exception ignored) {}
+                }
+            }, "zynk-vault-pipe");
+            feeder.setDaemon(true);
+            feeder.start();
+            return readSide;
+        } catch (Exception ignored) {
+            try { reader.close(); } catch (Exception ignored2) {}
+            return null;
+        }
     }
 
     public void reLockIfNeeded(VideoItem item) {
-        if (item == null || !item.isVaultItem) return;
-        File pub = new File(getPublicVaultDir(), item.vaultFileName);
-        File hdr = new File(getVaultDir(), item.vaultFileName + ".hdr");
-        if (pub.isFile() && hdr.isFile()) {
-            try (RandomAccessFile raf = new RandomAccessFile(pub, "rw");
-                 DataInputStream dis = new DataInputStream(new FileInputStream(hdr))) {
-                byte[] m = new byte[4];
-                dis.readFully(m);
-                int hdrLen = dis.readInt();
-                byte[] noise = new byte[hdrLen];
-                ThreadLocalRandom.current().nextBytes(noise);
-                raf.seek(0);
-                raf.write(noise);
-            } catch (Exception ignored) {}
-        }
+        // Streaming playback keeps underlying vault container untouched & encrypted at rest.
     }
 
     private boolean restoreHeaderInPlace(File pub, File hdr) {
@@ -276,18 +340,6 @@ public class VaultManager {
             raf.write(plain, 0, Math.min(plain.length, hdrLen));
             return true;
         } catch (Exception e) { return false; }
-    }
-
-    private File decryptToTemp(VideoItem item) {
-        File src = new File(getVaultDir(), item.vaultFileName);
-        if (!src.isFile()) return null;
-        String ext = item.title != null && item.title.contains(".") ? item.title.substring(item.title.lastIndexOf('.')) : ".mp4";
-        File temp = new File(context.getCacheDir(), "vault_play_" + UUID.randomUUID() + ext);
-        if (!decryptContainerToFile(src, temp)) {
-            temp.delete();
-            return null;
-        }
-        return temp;
     }
 
     private boolean decryptContainerToFile(File src, File dst) {
@@ -360,7 +412,7 @@ public class VaultManager {
             return makeUniqueDestination(target);
         }
         File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES);
-        File restoredDir = new File(dir, "NexaPlayer");
+        File restoredDir = new File(dir, "ZynkPlayer");
         if (!restoredDir.exists()) restoredDir.mkdirs();
         String safeTitle = item.title != null && !item.title.isEmpty() ? item.title : ("restored_" + System.currentTimeMillis() + ".mp4");
         return makeUniqueDestination(new File(restoredDir, safeTitle));
@@ -428,12 +480,26 @@ public class VaultManager {
         removeMeta(item.vaultFileName);
     }
 
+    static String resolveVaultFolderName(String explicitFolder, String origPath) {
+        if (explicitFolder != null && !explicitFolder.trim().isEmpty()) {
+            return explicitFolder.trim();
+        }
+        if (origPath != null && !origPath.startsWith("content://") && !origPath.trim().isEmpty()) {
+            File parent = new File(origPath).getParentFile();
+            if (parent != null && parent.getName() != null && !parent.getName().trim().isEmpty()) {
+                return parent.getName().trim();
+            }
+        }
+        return "Vault";
+    }
+
     private void saveMeta(VideoItem item, String encName) {
         try {
             JSONArray arr = new JSONArray(prefs.getString("vault_meta", "[]"));
             JSONObject o = new JSONObject();
             o.put("title", item.title);
             o.put("origPath", item.path);
+            o.put("folder", resolveVaultFolderName(item.folderName, item.path));
             o.put("duration", item.duration);
             o.put("size", item.size);
             o.put("date", System.currentTimeMillis() / 1000L);
@@ -467,9 +533,11 @@ public class VaultManager {
                 VideoItem v = new VideoItem();
                 v.title = o.optString("title");
                 v.path = o.optString("origPath");
+                v.folderName = resolveVaultFolderName(o.optString("folder", ""), v.path);
                 v.duration = o.optLong("duration");
                 v.size = o.optLong("size");
                 v.dateAdded = o.optLong("date");
+                v.dateModified = v.dateAdded;
                 v.width = o.optInt("width");
                 v.height = o.optInt("height");
                 v.isAudioOnly = o.optBoolean("audioOnly", false);

@@ -22,13 +22,16 @@ import android.view.ViewOutlineProvider;
 import android.widget.ImageView;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.RecyclerView;
 import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -40,7 +43,58 @@ class FolderAdapter extends RecyclerView.Adapter<FolderAdapter.VH> {
         default void onToggleSelect(FolderItem f) {}
     }
 
+    private static final class FolderSnapshot {
+        final String key;
+        final int videoCount;
+        final long latestTs;
+        final long totalBytes;
+        final boolean isSaf;
+        final boolean excluded;
+        final boolean selected;
+        final boolean selectionMode;
+        final boolean darkMode;
+        final int accentColor;
+
+        FolderSnapshot(FolderItem f, boolean excluded, boolean selected, boolean selectionMode, boolean darkMode, int accentColor) {
+            this.key = f.name != null ? f.name : "";
+            this.videoCount = f.videos != null ? f.videos.size() : 0;
+            long maxTs = 0L;
+            long sumBytes = 0L;
+            if (f.videos != null) {
+                for (VideoItem v : f.videos) {
+                    long ts = v.dateModified > 0 ? v.dateModified : v.dateAdded;
+                    if (ts > maxTs) maxTs = ts;
+                    sumBytes += Math.max(0L, v.size);
+                }
+            }
+            this.latestTs = maxTs;
+            this.totalBytes = sumBytes;
+            this.isSaf = f.isSafFolder;
+            this.excluded = excluded;
+            this.selected = selected;
+            this.selectionMode = selectionMode;
+            this.darkMode = darkMode;
+            this.accentColor = accentColor;
+        }
+
+        boolean sameItem(FolderSnapshot o) {
+            return Objects.equals(key, o.key) && isSaf == o.isSaf;
+        }
+
+        boolean sameContents(FolderSnapshot o) {
+            return videoCount == o.videoCount
+                    && latestTs == o.latestTs
+                    && totalBytes == o.totalBytes
+                    && excluded == o.excluded
+                    && selected == o.selected
+                    && selectionMode == o.selectionMode
+                    && darkMode == o.darkMode
+                    && accentColor == o.accentColor;
+        }
+    }
+
     private final ArrayList<FolderItem> items;
+    private ArrayList<FolderSnapshot> snapshots = new ArrayList<>();
     private final HashSet<String> selectedFolderNames;
     private final PrefsManager prefs;
     private final boolean isGrid;
@@ -54,18 +108,51 @@ class FolderAdapter extends RecyclerView.Adapter<FolderAdapter.VH> {
     }
 
     FolderAdapter(ArrayList<FolderItem> items, HashSet<String> selectedFolderNames, PrefsManager prefs, boolean isGrid, OnFolderClick l) {
-        this.items = items;
+        this.items = new ArrayList<>(items);
         this.selectedFolderNames = selectedFolderNames;
         this.prefs = prefs;
         this.isGrid = isGrid;
         this.listener = l;
         refreshPrefs();
+        this.snapshots = captureSnapshots(this.items);
     }
 
     void refreshPrefs() {
         this.watchedSet = prefs.getWatchedSnapshot();
         this.accentColor = prefs.getAccentColor();
         this.darkMode = prefs.isDarkMode();
+    }
+
+    private ArrayList<FolderSnapshot> captureSnapshots(List<FolderItem> list) {
+        ArrayList<FolderSnapshot> out = new ArrayList<>(list.size());
+        boolean selMode = selectedFolderNames != null && !selectedFolderNames.isEmpty();
+        for (FolderItem f : list) {
+            boolean excluded = f.name != null && prefs.isFolderExcluded(f.name);
+            boolean selected = selectedFolderNames != null && f.name != null && selectedFolderNames.contains(f.name);
+            out.add(new FolderSnapshot(f, excluded, selected, selMode, darkMode, accentColor));
+        }
+        return out;
+    }
+
+    void submitList(List<FolderItem> nextItems) {
+        refreshPrefs();
+        final ArrayList<FolderSnapshot> oldSnaps = this.snapshots;
+        final ArrayList<FolderItem> copy = new ArrayList<>(nextItems);
+        final ArrayList<FolderSnapshot> newSnaps = captureSnapshots(copy);
+        DiffUtil.DiffResult diff = DiffUtil.calculateDiff(new DiffUtil.Callback() {
+            @Override public int getOldListSize() { return oldSnaps.size(); }
+            @Override public int getNewListSize() { return newSnaps.size(); }
+            @Override public boolean areItemsTheSame(int oldPos, int newPos) {
+                return oldSnaps.get(oldPos).sameItem(newSnaps.get(newPos));
+            }
+            @Override public boolean areContentsTheSame(int oldPos, int newPos) {
+                return oldSnaps.get(oldPos).sameContents(newSnaps.get(newPos));
+            }
+        });
+        this.items.clear();
+        this.items.addAll(copy);
+        this.snapshots = newSnaps;
+        diff.dispatchUpdatesTo(this);
     }
 
     @NonNull @Override public VH onCreateViewHolder(@NonNull ViewGroup p, int vt) {
@@ -80,11 +167,9 @@ class FolderAdapter extends RecyclerView.Adapter<FolderAdapter.VH> {
         h.tvName.setTypeface(NexaTheme.inter(ctx, 600));
         h.tvCount.setTypeface(NexaTheme.inter(ctx, 400));
 
-        int newCount = 0;
         long latestTs = 0L;
         long totalBytes = 0L;
         for (VideoItem v : f.videos) {
-            if (v.isNew() && (v.path == null || !watchedSet.contains(v.path))) newCount++;
             long ts = v.dateModified > 0 ? v.dateModified : v.dateAdded;
             if (ts > latestTs) latestTs = ts;
             totalBytes += Math.max(0L, v.size);
@@ -206,7 +291,94 @@ class FolderAdapter extends RecyclerView.Adapter<FolderAdapter.VH> {
 
 class VideoAdapter extends RecyclerView.Adapter<VideoAdapter.VH> {
     interface OnVideoAction { void onPlay(int pos); void onMore(VideoItem item, View anchor); void onToggleSelect(VideoItem item); }
+
+    private static final String PAYLOAD_META_OR_SELECTION = "meta_sel";
+
+    private static final class VideoSnapshot {
+        final String path;
+        final String title;
+        final long duration;
+        final long size;
+        final long dateModified;
+        final String folderName;
+        final long savedPos;
+        final boolean watched;
+        final boolean completed;
+        final boolean fav;
+        final boolean selected;
+        final boolean selectionMode;
+        final boolean activeResume;
+        final boolean darkMode;
+        final int accentColor;
+        final boolean showExt;
+        final boolean showBadges;
+        final boolean isLastItem;
+
+        VideoSnapshot(
+                VideoItem item,
+                long savedPos,
+                boolean watched,
+                boolean completed,
+                boolean fav,
+                boolean selected,
+                boolean selectionMode,
+                boolean activeResume,
+                boolean darkMode,
+                int accentColor,
+                boolean showExt,
+                boolean showBadges,
+                boolean isLastItem) {
+            this.path = item.path != null ? item.path : "";
+            this.title = item.title != null ? item.title : "";
+            this.duration = item.duration;
+            this.size = item.size;
+            this.dateModified = item.dateModified;
+            this.folderName = item.folderName != null ? item.folderName : "";
+            this.savedPos = savedPos;
+            this.watched = watched;
+            this.completed = completed;
+            this.fav = fav;
+            this.selected = selected;
+            this.selectionMode = selectionMode;
+            this.activeResume = activeResume;
+            this.darkMode = darkMode;
+            this.accentColor = accentColor;
+            this.showExt = showExt;
+            this.showBadges = showBadges;
+            this.isLastItem = isLastItem;
+        }
+
+        boolean sameItem(VideoSnapshot o) {
+            return Objects.equals(path, o.path);
+        }
+
+        boolean sameThumbSource(VideoSnapshot o) {
+            return size == o.size && dateModified == o.dateModified;
+        }
+
+        boolean sameContents(VideoSnapshot o) {
+            return Objects.equals(title, o.title)
+                    && duration == o.duration
+                    && size == o.size
+                    && dateModified == o.dateModified
+                    && Objects.equals(folderName, o.folderName)
+                    && savedPos == o.savedPos
+                    && watched == o.watched
+                    && completed == o.completed
+                    && fav == o.fav
+                    && selected == o.selected
+                    && selectionMode == o.selectionMode
+                    && activeResume == o.activeResume
+                    && darkMode == o.darkMode
+                    && accentColor == o.accentColor
+                    && showExt == o.showExt
+                    && showBadges == o.showBadges
+                    && isLastItem == o.isLastItem;
+        }
+    }
+
     private final ArrayList<VideoItem> items;
+    private ArrayList<VideoSnapshot> snapshots = new ArrayList<>();
     private final HashSet<String> selectedPaths;
     private final PrefsManager prefs;
     private final boolean pickerMode;
@@ -223,13 +395,14 @@ class VideoAdapter extends RecyclerView.Adapter<VideoAdapter.VH> {
     };
 
     VideoAdapter(ArrayList<VideoItem> items, HashSet<String> selected, PrefsManager prefs, boolean pickerMode, boolean isGrid, OnVideoAction l) {
-        this.items = items;
+        this.items = new ArrayList<>(items);
         this.selectedPaths = selected;
         this.prefs = prefs;
         this.pickerMode = pickerMode;
         this.isGrid = isGrid;
         this.listener = l;
         refreshPrefs();
+        this.snapshots = captureSnapshots(this.items);
     }
 
     void setActiveResumePath(String path) {
@@ -246,6 +419,54 @@ class VideoAdapter extends RecyclerView.Adapter<VideoAdapter.VH> {
         this.showExt = prefs.isShowExt();
     }
 
+    private ArrayList<VideoSnapshot> captureSnapshots(List<VideoItem> list) {
+        ArrayList<VideoSnapshot> out = new ArrayList<>(list.size());
+        boolean selectionMode = pickerMode || !selectedPaths.isEmpty();
+        int count = list.size();
+        for (int i = 0; i < count; i++) {
+            VideoItem item = list.get(i);
+            long savedPos = (!item.isVaultItem && item.path != null) ? prefs.getPosition(item.path) : 0L;
+            boolean isWatched = item.path != null && watchedSet != null && watchedSet.contains(item.path);
+            boolean isCompleted = item.path != null && completedSet != null && completedSet.contains(item.path);
+            boolean isFav = item.path != null && favSet != null && favSet.contains(item.path);
+            boolean isSelected = selectedPaths.contains(item.path);
+            boolean isActiveResume = activeResumePath != null && activeResumePath.equals(item.path);
+            out.add(new VideoSnapshot(
+                    item, savedPos, isWatched, isCompleted, isFav, isSelected,
+                    selectionMode, isActiveResume, darkMode, accentColor,
+                    showExt, showBadges, i == count - 1
+            ));
+        }
+        return out;
+    }
+
+    void submitList(List<VideoItem> nextItems) {
+        refreshPrefs();
+        final ArrayList<VideoSnapshot> oldSnaps = this.snapshots;
+        final ArrayList<VideoItem> copy = new ArrayList<>(nextItems);
+        final ArrayList<VideoSnapshot> newSnaps = captureSnapshots(copy);
+        DiffUtil.DiffResult diff = DiffUtil.calculateDiff(new DiffUtil.Callback() {
+            @Override public int getOldListSize() { return oldSnaps.size(); }
+            @Override public int getNewListSize() { return newSnaps.size(); }
+            @Override public boolean areItemsTheSame(int oldPos, int newPos) {
+                return oldSnaps.get(oldPos).sameItem(newSnaps.get(newPos));
+            }
+            @Override public boolean areContentsTheSame(int oldPos, int newPos) {
+                return oldSnaps.get(oldPos).sameContents(newSnaps.get(newPos));
+            }
+            @Override public Object getChangePayload(int oldPos, int newPos) {
+                if (oldSnaps.get(oldPos).sameThumbSource(newSnaps.get(newPos))) {
+                    return PAYLOAD_META_OR_SELECTION;
+                }
+                return null;
+            }
+        });
+        this.items.clear();
+        this.items.addAll(copy);
+        this.snapshots = newSnaps;
+        diff.dispatchUpdatesTo(this);
+    }
+
     public static void loadThumbnail(Context ctx, VideoItem item, ImageView iv) {
         loadThumbnail(ctx, item, iv, null);
     }
@@ -258,10 +479,11 @@ class VideoAdapter extends RecyclerView.Adapter<VideoAdapter.VH> {
             if (placeholder != null) placeholder.setVisibility(View.VISIBLE);
             return;
         }
-        final String key = item.path;
+        final String path = item.path;
+        final String key = ThumbnailCache.buildCacheKey(path, item.size, item.dateModified);
         iv.setTag(key);
         Bitmap cached = cache.get(key);
-        if (cached != null) {
+        if (cached != null && !cached.isRecycled()) {
             iv.setImageBitmap(cached);
             if (placeholder != null) placeholder.setVisibility(View.GONE);
             return;
@@ -270,39 +492,52 @@ class VideoAdapter extends RecyclerView.Adapter<VideoAdapter.VH> {
         if (placeholder != null) placeholder.setVisibility(View.VISIBLE);
         final Context appCtx = ctx.getApplicationContext();
         EXEC.execute(() -> {
-            Bitmap b = null;
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && item.id != null) {
-                    b = appCtx.getContentResolver().loadThumbnail(
-                            ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, Long.parseLong(item.id)),
-                            new Size(240, 170), null);
-                }
-            } catch (Exception ignored) {}
-            if (b == null && !key.startsWith("content://")) {
+            Bitmap b = ThumbnailCache.getFromDisk(appCtx, key);
+            boolean fromDisk = (b != null);
+            if (b == null) {
                 try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        b = ThumbnailUtils.createVideoThumbnail(new File(key), new Size(240, 170), null);
-                    } else {
-                        b = ThumbnailUtils.createVideoThumbnail(key, MediaStore.Images.Thumbnails.MINI_KIND);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && item.id != null) {
+                        b = appCtx.getContentResolver().loadThumbnail(
+                                ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, Long.parseLong(item.id)),
+                                new Size(ThumbnailCache.MAX_THUMB_DIM_PX, ThumbnailCache.MAX_THUMB_DIM_PX), null);
                     }
                 } catch (Exception ignored) {}
-            }
-            if (b == null) {
-                MediaMetadataRetriever mmr = new MediaMetadataRetriever();
-                try {
-                    if (key.startsWith("content://")) mmr.setDataSource(appCtx, Uri.parse(key));
-                    else mmr.setDataSource(key);
-                    Bitmap frame = mmr.getFrameAtTime(-1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-                    if (frame != null) {
-                        b = Bitmap.createScaledBitmap(frame, 240, 170, true);
-                        if (b != frame) frame.recycle();
+                if (b == null && !path.startsWith("content://")) {
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            b = ThumbnailUtils.createVideoThumbnail(new File(path),
+                                    new Size(ThumbnailCache.MAX_THUMB_DIM_PX, ThumbnailCache.MAX_THUMB_DIM_PX), null);
+                        } else {
+                            b = ThumbnailUtils.createVideoThumbnail(path, MediaStore.Images.Thumbnails.MINI_KIND);
+                        }
+                    } catch (Exception ignored) {}
+                }
+                if (b == null) {
+                    MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+                    try {
+                        if (path.startsWith("content://")) mmr.setDataSource(appCtx, Uri.parse(path));
+                        else mmr.setDataSource(path);
+                        Bitmap frame = mmr.getFrameAtTime(-1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                        if (frame != null) {
+                            b = ThumbnailCache.scaleProportionally(frame, ThumbnailCache.MAX_THUMB_DIM_PX);
+                            if (b != frame) frame.recycle();
+                        }
+                    } catch (Exception ignored) {} finally {
+                        try { mmr.release(); } catch (Exception ignored) {}
                     }
-                } catch (Exception ignored) {} finally {
-                    try { mmr.release(); } catch (Exception ignored) {}
+                } else {
+                    Bitmap scaled = ThumbnailCache.scaleProportionally(b, ThumbnailCache.MAX_THUMB_DIM_PX);
+                    if (scaled != b) {
+                        b.recycle();
+                        b = scaled;
+                    }
                 }
             }
             if (b != null) {
                 cache.put(key, b);
+                if (!fromDisk) {
+                    ThumbnailCache.putToDiskAsync(appCtx, key, b);
+                }
                 final Bitmap fb = b;
                 MAIN.post(() -> {
                     if (key.equals(iv.getTag())) {
@@ -319,7 +554,19 @@ class VideoAdapter extends RecyclerView.Adapter<VideoAdapter.VH> {
         return new VH(LayoutInflater.from(p.getContext()).inflate(layout, p, false));
     }
 
+    @Override public void onBindViewHolder(@NonNull VH h, int pos, @NonNull List<Object> payloads) {
+        if (!payloads.isEmpty()) {
+            bindMetaAndSelection(h, pos, false);
+            return;
+        }
+        onBindViewHolder(h, pos);
+    }
+
     @Override public void onBindViewHolder(@NonNull VH h, int pos) {
+        bindMetaAndSelection(h, pos, true);
+    }
+
+    private void bindMetaAndSelection(@NonNull VH h, int pos, boolean reloadThumbnail) {
         Context ctx = h.itemView.getContext();
         VideoItem item = items.get(pos);
         String name = item.title != null ? item.title : "Video";
@@ -404,7 +651,9 @@ class VideoAdapter extends RecyclerView.Adapter<VideoAdapter.VH> {
             h.divider.setVisibility(pos == items.size() - 1 ? View.INVISIBLE : View.VISIBLE);
         }
         h.btnMore.setVisibility(selectionMode ? View.GONE : View.VISIBLE);
-        loadThumbnail(ctx, item, h.ivThumb, h.ivAudioPlaceIcon);
+        if (reloadThumbnail) {
+            loadThumbnail(ctx, item, h.ivThumb, h.ivAudioPlaceIcon);
+        }
 
         h.itemView.setOnClickListener(v -> {
             if (selectionMode) listener.onToggleSelect(item);

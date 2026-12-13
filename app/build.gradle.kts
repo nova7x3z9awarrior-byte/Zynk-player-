@@ -1,5 +1,6 @@
 plugins {
   alias(libs.plugins.android.application)
+  alias(libs.plugins.google.devtools.ksp)
 }
 
 android {
@@ -73,6 +74,10 @@ dependencies {
   implementation("androidx.media3:media3-exoplayer:1.11.1")
   implementation("androidx.media3:media3-common:1.11.1")
   implementation("org.videolan.android:libvlc-all:3.5.1")
+  implementation(libs.androidx.room.runtime)
+  implementation(libs.androidx.room.ktx)
+  ksp(libs.androidx.room.compiler)
+  implementation(libs.kotlinx.coroutines.android)
   // Unused dependencies removed/commented out to reduce APK size:
   // implementation(libs.androidx.core.ktx)
 
@@ -80,6 +85,7 @@ dependencies {
   testImplementation(libs.androidx.junit)
   testImplementation(libs.junit)
   testImplementation(libs.robolectric)
+  testImplementation(libs.kotlinx.coroutines.test)
   androidTestImplementation(libs.androidx.espresso.core)
   androidTestImplementation(libs.androidx.junit)
   androidTestImplementation(libs.androidx.runner)

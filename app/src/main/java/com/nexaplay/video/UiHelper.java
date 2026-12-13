@@ -1,5 +1,6 @@
 package com.nexaplay.video;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -11,12 +12,16 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ListAdapter;
+import android.widget.ListView;
 import android.widget.PopupMenu;
 import android.widget.TextView;
+import java.util.function.IntConsumer;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.view.ViewCompat;
@@ -101,8 +106,151 @@ final class UiHelper {
                 neg.setTextColor(NexaTheme.inkSecondary(dark));
                 neg.setTypeface(NexaTheme.inter(ctx, 500));
             }
+            ListView lv = dlg.getListView();
+            if (lv != null) {
+                lv.setDivider(new ColorDrawable(NexaTheme.lineSubtle(dark)));
+                lv.setDividerHeight(dp(ctx, 1));
+                lv.setCacheColorHint(Color.TRANSPARENT);
+                ListAdapter orig = lv.getAdapter();
+                if (orig != null) {
+                    final int itemInk = NexaTheme.inkPrimary(dark);
+                    lv.setAdapter(new BaseAdapter() {
+                        @Override public int getCount() { return orig.getCount(); }
+                        @Override public Object getItem(int position) { return orig.getItem(position); }
+                        @Override public long getItemId(int position) { return orig.getItemId(position); }
+                        @Override public int getViewTypeCount() { return orig.getViewTypeCount(); }
+                        @Override public int getItemViewType(int position) { return orig.getItemViewType(position); }
+                        @Override public boolean hasStableIds() { return orig.hasStableIds(); }
+                        @Override public boolean areAllItemsEnabled() { return orig.areAllItemsEnabled(); }
+                        @Override public boolean isEnabled(int position) { return orig.isEnabled(position); }
+
+                        @Override
+                        public View getView(int position, View convertView, ViewGroup parent) {
+                            View row = orig.getView(position, convertView, parent);
+                            applyTextColorRecursive(row, itemInk, ctx);
+                            return row;
+                        }
+                    });
+                }
+            }
         }
         return dlg;
+    }
+
+    private static void applyTextColorRecursive(@Nullable View v, int color, Context ctx) {
+        if (v instanceof TextView) {
+            TextView tv = (TextView) v;
+            tv.setTextColor(color);
+            tv.setTypeface(NexaTheme.inter(ctx, 500));
+        } else if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                applyTextColorRecursive(vg.getChildAt(i), color, ctx);
+            }
+        }
+    }
+
+    static void showChoiceSheet(Activity act, PrefsManager prefs, String title, String[] options,
+                                int selectedIdx, IntConsumer onSelected) {
+        if (act == null || act.isFinishing() || act.isDestroyed() || options == null || options.length == 0) return;
+        boolean dark = prefs != null ? prefs.isDarkMode() : isDark(act);
+        int accent = prefs != null ? prefs.getAccentColor() : accent(act);
+        int inkPrimary = NexaTheme.inkPrimary(dark);
+        int inkSecondary = NexaTheme.inkSecondary(dark);
+        int lineSubtle = NexaTheme.lineSubtle(dark);
+        int borderPop = NexaTheme.borderPopover(dark);
+        int safeSelected = Math.max(0, Math.min(selectedIdx, options.length - 1));
+
+        BottomSheetDialog bs = new BottomSheetDialog(act);
+        View v = act.getLayoutInflater().inflate(R.layout.dialog_sort, null);
+        bs.setContentView(v);
+        setupBottomSheet(bs);
+        applyPlainSheetSurface(v, false);
+
+        View handle = v.findViewById(R.id.sortDragHandle);
+        if (handle != null) handle.setBackgroundColor(borderPop);
+        TextView tvTitle = v.findViewById(R.id.tvSortSheetTitle);
+        if (tvTitle != null) {
+            tvTitle.setText(title);
+            tvTitle.setTextColor(inkPrimary);
+            tvTitle.setTypeface(NexaTheme.inter(act, 700));
+        }
+        TextView btnDone = v.findViewById(R.id.btnSortDone);
+        if (btnDone != null) {
+            btnDone.setText("Done");
+            btnDone.setTextColor(inkSecondary);
+            btnDone.setTypeface(NexaTheme.inter(act, 600));
+            btnDone.setOnClickListener(btn -> bs.dismiss());
+        }
+
+        LinearLayout list = v.findViewById(R.id.sortOptionsContainer);
+        if (list != null) {
+            ViewGroup parent = (ViewGroup) list.getParent();
+            if (parent != null) {
+                int idxInParent = parent.indexOfChild(list);
+                ViewGroup.LayoutParams origLp = list.getLayoutParams();
+                parent.removeView(list);
+                MaxHeightScrollView sv = new MaxHeightScrollView(act);
+                sv.setMaxHeightFraction(0.56f);
+                sv.setVerticalScrollBarEnabled(false);
+                sv.addView(list, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+                parent.addView(sv, idxInParent, origLp);
+            }
+            list.removeAllViews();
+
+            for (int i = 0; i < options.length; i++) {
+                final int idx = i;
+                final boolean selected = (i == safeSelected);
+                if (i > 0) {
+                    View div = new View(act);
+                    div.setBackgroundColor(lineSubtle);
+                    list.addView(div, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 1)));
+                }
+
+                LinearLayout row = new LinearLayout(act);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setMinimumHeight(dp(act, 50));
+                row.setPadding(0, dp(act, 12), 0, dp(act, 12));
+                TypedValue tvAttr = new TypedValue();
+                if (act.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tvAttr, true)) {
+                    row.setBackgroundResource(tvAttr.resourceId);
+                }
+
+                TextView lbl = new TextView(act);
+                lbl.setText(options[i]);
+                lbl.setTextColor(selected ? inkPrimary : inkSecondary);
+                lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+                lbl.setTypeface(NexaTheme.inter(act, selected ? 700 : 500));
+                row.addView(lbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                int circleSz = dp(act, 20);
+                FrameLayout checkCircle = new FrameLayout(act);
+                checkCircle.setBackground(selected
+                        ? NexaTheme.ovalShape(accent)
+                        : NexaTheme.ovalStrokeShape(Color.TRANSPARENT, borderPop, dp(act, 1)));
+                if (selected) {
+                    ImageView checkIv = new ImageView(act);
+                    checkIv.setImageResource(R.drawable.ic_check_circle);
+                    checkIv.setImageTintList(ColorStateList.valueOf(Color.WHITE));
+                    int cp = dp(act, 4);
+                    checkIv.setPadding(cp, cp, cp, cp);
+                    checkCircle.addView(checkIv, new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                }
+                row.addView(checkCircle, new LinearLayout.LayoutParams(circleSz, circleSz));
+
+                row.setOnClickListener(clicked -> {
+                    bs.dismiss();
+                    if (onSelected != null) onSelected.accept(idx);
+                });
+                list.addView(row, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+        }
+        bs.show();
     }
 
     static FrameLayout wrapDialogInput(Context ctx, EditText et) {

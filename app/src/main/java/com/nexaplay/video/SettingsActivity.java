@@ -556,13 +556,15 @@ public class SettingsActivity extends AppCompatActivity {
         right.addView(chev, chlp);
         r.addView(right);
 
+        final int[] curIdx = {safeCur};
         r.setTag(t + " " + curVal);
-        r.setOnClickListener(v -> UiHelper.showDialog(UiHelper.dialogBuilder(this).setTitle(t).setItems(o, (d, w) -> {
+        r.setOnClickListener(v -> UiHelper.showChoiceSheet(this, prefs, t, o, curIdx[0], w -> {
+            curIdx[0] = w;
             tSub.setText(o[w]);
             tvVal.setText(shortValueLabel(o[w]));
             r.setTag(t + " " + o[w]);
             cb.accept(w);
-        })));
+        }));
         appendRowToSection(r);
     }
 

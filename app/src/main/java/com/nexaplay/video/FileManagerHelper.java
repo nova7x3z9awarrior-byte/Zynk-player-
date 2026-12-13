@@ -73,13 +73,6 @@ final class FileManagerHelper {
 
     // --- Storage / Path Helpers ---
 
-    static boolean hasAllFilesAccess() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            return Environment.isExternalStorageManager();
-        }
-        return true;
-    }
-
     static File getPickerRootDir() {
         File ext = Environment.getExternalStorageDirectory();
         if (ext != null && ext.isDirectory()) return ext;
@@ -306,7 +299,6 @@ final class FileManagerHelper {
     static final class BatchOpResult {
         int succeeded;
         int failed;
-        boolean permissionDenied;
         final ArrayList<String> scanPaths = new ArrayList<>();
     }
 
@@ -320,7 +312,6 @@ final class FileManagerHelper {
         BatchOpResult result = new BatchOpResult();
         if (destDir == null || (!destDir.exists() && !destDir.mkdirs())) {
             result.failed = 1;
-            result.permissionDenied = !hasAllFilesAccess();
             return result;
         }
         String destCanon = normalizePath(destDir);
@@ -346,14 +337,12 @@ final class FileManagerHelper {
                             result.succeeded++;
                         } else {
                             result.failed++;
-                            if (!hasAllFilesAccess()) result.permissionDenied = true;
                         }
                     } else {
                         if (copyDirectoryRecursive(srcDir, targetDir, result.scanPaths)) {
                             result.succeeded++;
                         } else {
                             result.failed++;
-                            if (!hasAllFilesAccess()) result.permissionDenied = true;
                         }
                     }
                 } else if (folder != null && folder.videos != null && !folder.videos.isEmpty()) {
@@ -380,7 +369,6 @@ final class FileManagerHelper {
                     result.succeeded++;
                 } else {
                     result.failed++;
-                    if (!hasAllFilesAccess()) result.permissionDenied = true;
                 }
             }
         }
@@ -469,6 +457,35 @@ final class FileManagerHelper {
             scanPathsAsync(ctx, scans);
         }
         return deleted;
+    }
+
+    static ArrayList<Uri> resolveMediaStoreUris(Context ctx, @Nullable List<VideoItem> items) {
+        ArrayList<Uri> uris = new ArrayList<>();
+        if (ctx == null || items == null || items.isEmpty()) return uris;
+        for (VideoItem item : items) {
+            if (item == null) continue;
+            if (item.id != null && !item.id.trim().isEmpty()) {
+                try {
+                    long parsedId = Long.parseLong(item.id.trim());
+                    uris.add(Uri.withAppendedPath(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, String.valueOf(parsedId)));
+                    continue;
+                } catch (Exception ignored) {}
+            }
+            if (item.path != null && !item.path.startsWith("content://")) {
+                try (Cursor c = ctx.getContentResolver().query(
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                        new String[]{MediaStore.Video.Media._ID},
+                        MediaStore.Video.Media.DATA + "=?",
+                        new String[]{item.path},
+                        null)) {
+                    if (c != null && c.moveToFirst()) {
+                        long msId = c.getLong(0);
+                        uris.add(Uri.withAppendedPath(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, String.valueOf(msId)));
+                    }
+                } catch (Exception ignored) {}
+            }
+        }
+        return uris;
     }
 
     private static boolean copyOrMoveVideoItem(

@@ -399,80 +399,64 @@ public final class MediaLibraryScanner {
     }
 
     public static void saveCacheToDisk(Context ctx, ArrayList<VideoItem> list) {
+        if (ctx == null || list == null) return;
         try {
-            JSONArray arr = new JSONArray();
+            ArrayList<com.nexaplay.video.data.CachedVideoEntity> entities = new ArrayList<>(list.size());
+            long now = System.currentTimeMillis();
             for (VideoItem v : list) {
-                JSONObject o = new JSONObject();
-                o.put("id", v.id);
-                o.put("t", v.title);
-                o.put("p", v.path);
-                o.put("f", v.folderName);
-                o.put("d", v.duration);
-                o.put("s", v.size);
-                o.put("da", v.dateAdded);
-                o.put("dm", v.dateModified);
-                o.put("w", v.width);
-                o.put("h", v.height);
-                o.put("mt", v.mimeType);
-                o.put("ao", v.isAudioOnly);
-                o.put("srt", v.hasSrt);
-                o.put("saf", v.safTreeUri);
-                o.put("rf", true);
-                arr.put(o);
+                if (v == null || v.path == null || v.path.isEmpty() || v.isAudioOnly) continue;
+                entities.add(new com.nexaplay.video.data.CachedVideoEntity(
+                        v.path,
+                        v.id,
+                        v.title != null ? v.title : "",
+                        v.folderName != null ? v.folderName : "Storage",
+                        v.duration,
+                        v.size,
+                        v.dateAdded,
+                        v.dateModified,
+                        v.width,
+                        v.height,
+                        v.mimeType,
+                        false,
+                        v.hasSrt,
+                        v.safTreeUri,
+                        now
+                ));
             }
-            try (FileOutputStream fos = new FileOutputStream(new File(ctx.getFilesDir(), CACHE_FILE))) {
-                fos.write(arr.toString().getBytes("UTF-8"));
-            }
+            com.nexaplay.video.data.ZynkMediaRepository.getInstance(ctx).replaceCachedVideos(entities);
         } catch (Exception ignored) {}
     }
 
     public static ScanResult loadCacheFromDisk(Context ctx) {
-        File file = new File(ctx.getFilesDir(), CACHE_FILE);
-        if (!file.isFile()) {
-            // Check legacy cache too for smooth upgrade without blank screen on first launch
-            File legacy = new File(ctx.getFilesDir(), "library_cache.json");
-            if (!legacy.isFile()) return null;
-            file = legacy;
-        }
-        try (FileInputStream fis = new FileInputStream(file)) {
-            byte[] data = new byte[(int) file.length()];
-            int r = 0;
-            while (r < data.length) {
-                int n = fis.read(data, r, data.length - r);
-                if (n < 0) break;
-                r += n;
-            }
-            JSONArray arr = new JSONArray(new String(data, "UTF-8"));
-            LinkedHashMap<String, FolderItem> map = new LinkedHashMap<>();
-            ArrayList<VideoItem> list = new ArrayList<>();
-            boolean needsRefresh = false;
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject o = arr.getJSONObject(i);
-                VideoItem v = new VideoItem();
-                v.id = o.optString("id", null);
-                v.title = o.optString("t");
-                v.path = o.optString("p");
-                v.folderName = o.optString("f", "Storage");
-                v.duration = o.optLong("d");
-                v.size = o.optLong("s");
-                v.dateAdded = o.optLong("da");
-                v.dateModified = o.optLong("dm", v.dateAdded);
-                v.width = o.optInt("w");
-                v.height = o.optInt("h");
-                v.mimeType = o.optString("mt", null);
-                v.isAudioOnly = o.optBoolean("ao", false);
-                v.hasSrt = o.optBoolean("srt", false);
-                v.safTreeUri = o.optString("saf", null);
-                if (v.isAudioOnly) { needsRefresh = true; continue; }
-                if (!o.optBoolean("rf", false)) needsRefresh = true;
+        if (ctx == null) return null;
+        try {
+            java.util.List<com.nexaplay.video.data.CachedVideoEntity> cached =
+                    com.nexaplay.video.data.ZynkMediaRepository.getInstance(ctx).getCachedVideosBlocking();
+            if (cached == null || cached.isEmpty()) return null;
 
-                // Remove stale missing disk entries automatically from cache
-                if (v.path != null && !v.path.startsWith("content://")) {
-                    if (!new File(v.path).exists()) {
-                        needsRefresh = true;
-                        continue;
-                    }
+            LinkedHashMap<String, FolderItem> map = new LinkedHashMap<>();
+            ArrayList<VideoItem> list = new ArrayList<>(cached.size());
+            boolean needsRefresh = false;
+            for (com.nexaplay.video.data.CachedVideoEntity e : cached) {
+                if (e.isAudioOnly() || e.getPath().isEmpty()) {
+                    needsRefresh = true;
+                    continue;
                 }
+                VideoItem v = new VideoItem();
+                v.id = e.getMediaId();
+                v.title = e.getTitle();
+                v.path = e.getPath();
+                v.folderName = e.getFolderName();
+                v.duration = e.getDuration();
+                v.size = e.getSize();
+                v.dateAdded = e.getDateAdded();
+                v.dateModified = e.getDateModified() > 0L ? e.getDateModified() : e.getDateAdded();
+                v.width = e.getWidth();
+                v.height = e.getHeight();
+                v.mimeType = e.getMimeType();
+                v.isAudioOnly = false;
+                v.hasSrt = e.getHasSrt();
+                v.safTreeUri = e.getSafTreeUri();
                 addToFolderMap(list, map, v, v.safTreeUri, v.safTreeUri != null);
             }
             return new ScanResult(list, new ArrayList<>(map.values()), needsRefresh);

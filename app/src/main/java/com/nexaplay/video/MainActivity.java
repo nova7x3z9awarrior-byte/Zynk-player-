@@ -1,6 +1,7 @@
 package com.nexaplay.video;
 
 import android.Manifest;
+import android.app.PendingIntent;
 import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
@@ -20,7 +21,6 @@ import android.os.Looper;
 import android.os.Parcelable;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
-import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.TypedValue;
@@ -29,9 +29,11 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.animation.DecelerateInterpolator;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
@@ -39,6 +41,7 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.IntentSenderRequest;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
@@ -139,6 +142,18 @@ public class MainActivity extends AppCompatActivity {
                 Toast.makeText(this, "Added folder: " + name, Toast.LENGTH_SHORT).show();
                 markLibraryDirty();
                 loadVideos(false);
+            });
+
+    private final ActivityResultLauncher<IntentSenderRequest> deleteMediaLauncher =
+            registerForActivityResult(new ActivityResultContracts.StartIntentSenderForResult(), result -> {
+                if (result != null && result.getResultCode() == RESULT_OK) {
+                    clearSelections();
+                    markLibraryDirty();
+                    loadVideos(false);
+                    Toast.makeText(this, "Removed selected media", Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(this, "Delete cancelled", Toast.LENGTH_SHORT).show();
+                }
             });
 
     public static ArrayList<FolderItem> getCachedFolders(Context ctx) {
@@ -324,6 +339,9 @@ public class MainActivity extends AppCompatActivity {
 
         recyclerView.setHasFixedSize(true);
         recyclerView.setItemViewCacheSize(24);
+        if (recyclerView.getItemAnimator() instanceof androidx.recyclerview.widget.SimpleItemAnimator) {
+            ((androidx.recyclerview.widget.SimpleItemAnimator) recyclerView.getItemAnimator()).setSupportsChangeAnimations(false);
+        }
         recyclerView.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         recyclerView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
@@ -578,20 +596,78 @@ public class MainActivity extends AppCompatActivity {
 
     private void setupSmoothChipBarAndPullRefresh() {
         if (chipBar != null) {
+            final boolean useNativeStretch = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
+            chipBar.setOverScrollMode(useNativeStretch ? View.OVER_SCROLL_ALWAYS : View.OVER_SCROLL_NEVER);
+            final HorizontalScrollView hsv = chipBar instanceof HorizontalScrollView ? (HorizontalScrollView) chipBar : null;
+            final View chipContent = (hsv != null && hsv.getChildCount() > 0) ? hsv.getChildAt(0) : null;
             chipBar.setOnTouchListener(new View.OnTouchListener() {
-                float downX, downY;
+                float downX, downY, lastX, stretchPx;
+                boolean hasGestureStart, stretching;
                 @Override public boolean onTouch(View v, MotionEvent e) {
                     int a = e.getActionMasked();
                     if (a == MotionEvent.ACTION_DOWN) {
                         downX = e.getX();
                         downY = e.getY();
+                        lastX = downX;
+                        hasGestureStart = true;
+                        stretchPx = 0f;
+                        stretching = false;
+                        if (chipContent != null && !useNativeStretch) {
+                            chipContent.animate().cancel();
+                        }
                         if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
                     } else if (a == MotionEvent.ACTION_MOVE) {
+                        if (!hasGestureStart) {
+                            downX = e.getX();
+                            downY = e.getY();
+                            lastX = downX;
+                            hasGestureStart = true;
+                            stretchPx = 0f;
+                            stretching = false;
+                            if (chipContent != null && !useNativeStretch) {
+                                chipContent.animate().cancel();
+                            }
+                        }
                         float dx = Math.abs(e.getX() - downX);
                         float dy = Math.abs(e.getY() - downY);
                         if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(dx >= dy || dy < 18f);
+
+                        if (!useNativeStretch && hsv != null && chipContent != null) {
+                            float deltaX = e.getX() - lastX;
+                            lastX = e.getX();
+                            int scrollX = hsv.getScrollX();
+                            int maxScroll = Math.max(0, chipContent.getWidth() - hsv.getWidth() + hsv.getPaddingLeft() + hsv.getPaddingRight());
+                            boolean atLeftPullRight = scrollX <= 0 && deltaX > 0;
+                            boolean atRightPullLeft = scrollX >= maxScroll && deltaX < 0;
+                            if (atLeftPullRight || atRightPullLeft || stretching) {
+                                stretching = true;
+                                stretchPx = Math.max(-UiHelper.dp(MainActivity.this, 110),
+                                        Math.min(UiHelper.dp(MainActivity.this, 110), stretchPx + deltaX * 0.55f));
+                                if ((stretchPx > 0 && scrollX > 0) || (stretchPx < 0 && scrollX < maxScroll)) {
+                                    stretchPx = 0f;
+                                    stretching = false;
+                                }
+                                float norm = Math.min(1f, Math.abs(stretchPx) / Math.max(1f, hsv.getWidth() * 0.65f));
+                                chipContent.setPivotY(chipContent.getHeight() * 0.5f);
+                                chipContent.setPivotX(stretchPx < 0 ? chipContent.getWidth() : 0f);
+                                chipContent.setScaleX(1f + norm * 0.08f);
+                                chipContent.setTranslationX(stretchPx * 0.16f);
+                                if (stretching) return true;
+                            }
+                        }
                     } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                        hasGestureStart = false;
                         if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(false);
+                        if (!useNativeStretch && chipContent != null && (stretching || chipContent.getScaleX() != 1f || chipContent.getTranslationX() != 0f)) {
+                            stretching = false;
+                            stretchPx = 0f;
+                            chipContent.animate()
+                                    .scaleX(1f)
+                                    .translationX(0f)
+                                    .setDuration(260L)
+                                    .setInterpolator(new DecelerateInterpolator(2.2f))
+                                    .start();
+                        }
                     }
                     return false;
                 }
@@ -1306,17 +1382,15 @@ public class MainActivity extends AppCompatActivity {
                 if (!layoutChanged && !themeOrAccentChanged && wantFolders && curAdapter instanceof FolderAdapter) {
                     Parcelable rvState = recyclerView.getLayoutManager() != null
                             ? recyclerView.getLayoutManager().onSaveInstanceState() : null;
-                    ((FolderAdapter) curAdapter).refreshPrefs();
-                    curAdapter.notifyDataSetChanged();
+                    ((FolderAdapter) curAdapter).submitList(filteredFolders);
                     restoreScrollStateForKey(destKey, rvState);
                 } else if (!layoutChanged && !themeOrAccentChanged && !wantFolders && curAdapter instanceof VideoAdapter) {
                     Parcelable rvState = recyclerView.getLayoutManager() != null
                             ? recyclerView.getLayoutManager().onSaveInstanceState() : null;
                     VideoAdapter va = (VideoAdapter) curAdapter;
-                    va.refreshPrefs();
                     VideoItem resumeTarget = prefs.resolveResumeTarget(openFolder, allVideos);
                     va.setActiveResumePath(resumeTarget != null ? resumeTarget.path : null);
-                    curAdapter.notifyDataSetChanged();
+                    va.submitList(filteredVideos);
                     restoreScrollStateForKey(destKey, rvState);
                     ensureLastPlayedVisible();
                 } else {
@@ -1778,6 +1852,11 @@ public class MainActivity extends AppCompatActivity {
         }
         tvEmpty.setText("No matching items");
         emptyContainer.setVisibility(filteredFolders.isEmpty() && !scanRunning ? View.VISIBLE : View.GONE);
+        RecyclerView.Adapter<?> existing = recyclerView.getAdapter();
+        if (existing instanceof FolderAdapter) {
+            ((FolderAdapter) existing).submitList(filteredFolders);
+            return;
+        }
         recyclerView.setAdapter(new FolderAdapter(filteredFolders, selectedFolderNames, prefs, false, new FolderAdapter.OnFolderClick() {
             @Override public void onClick(FolderItem f) {
                 saveCurrentScrollState();
@@ -1818,6 +1897,15 @@ public class MainActivity extends AppCompatActivity {
         }
         tvEmpty.setText("No matching items");
         emptyContainer.setVisibility(filteredVideos.isEmpty() && !scanRunning ? View.VISIBLE : View.GONE);
+        VideoItem resumeTarget = prefs.resolveResumeTarget(openFolder, allVideos);
+        String resumePath = resumeTarget != null ? resumeTarget.path : null;
+        RecyclerView.Adapter<?> existing = recyclerView.getAdapter();
+        if (existing instanceof VideoAdapter) {
+            VideoAdapter va = (VideoAdapter) existing;
+            va.setActiveResumePath(resumePath);
+            va.submitList(filteredVideos);
+            return;
+        }
         VideoAdapter adapter = new VideoAdapter(filteredVideos, selectedPaths, prefs, false, false, new VideoAdapter.OnVideoAction() {
             @Override public void onPlay(int pos) { playList(filteredVideos, pos, false); }
             @Override public void onMore(VideoItem item, View anchor) { showVideoSheet(item); }
@@ -1827,8 +1915,7 @@ public class MainActivity extends AppCompatActivity {
                 updateBatchBar();
             }
         });
-        VideoItem resumeTarget = prefs.resolveResumeTarget(openFolder, allVideos);
-        adapter.setActiveResumePath(resumeTarget != null ? resumeTarget.path : null);
+        adapter.setActiveResumePath(resumePath);
         recyclerView.setAdapter(adapter);
     }
 
@@ -1929,8 +2016,9 @@ public class MainActivity extends AppCompatActivity {
         box.addView(pb, new LinearLayout.LayoutParams(UiHelper.dp(this, 28), UiHelper.dp(this, 28)));
         TextView tv = new TextView(this);
         tv.setText(message);
-        tv.setTextColor(0xFFF3F4F6);
+        tv.setTextColor(NexaTheme.inkPrimary(prefs.isDarkMode()));
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        tv.setTypeface(NexaTheme.inter(this, 400));
         tv.setPadding(UiHelper.dp(this, 14), 0, 0, 0);
         box.addView(tv);
         return UiHelper.showDialog(UiHelper.dialogBuilder(this).setTitle(title).setView(box).setCancelable(false));
@@ -1999,7 +2087,7 @@ public class MainActivity extends AppCompatActivity {
 
         UiHelper.addSheetRow(this, c, bs, R.drawable.ic_fav, prefs.isFavorite(item.path) ? "Remove Favorite" : "Add to Favorites", null, false, () -> {
             prefs.toggleFavorite(item.path);
-            if (recyclerView.getAdapter() != null) recyclerView.getAdapter().notifyDataSetChanged();
+            notifyCurrentListDiff();
             Toast.makeText(this, "Favorites updated", Toast.LENGTH_SHORT).show();
         });
         ArrayList<VideoItem> single = new ArrayList<>(); single.add(item);
@@ -2021,7 +2109,7 @@ public class MainActivity extends AppCompatActivity {
                         if (isFinishing() || isDestroyed()) return;
                         if (waitDlg.isShowing()) waitDlg.dismiss();
                         if (ok) { markLibraryDirty(); loadVideos(false); }
-                        else promptAllFiles();
+                        else Toast.makeText(this, "Unable to remove original file under scoped storage", Toast.LENGTH_SHORT).show();
                     });
                 }).start();
             });
@@ -2037,7 +2125,7 @@ public class MainActivity extends AppCompatActivity {
                             markLibraryDirty();
                             loadVideos(false);
                         } else {
-                            promptAllFiles();
+                            Toast.makeText(this, "Unable to rename file", Toast.LENGTH_SHORT).show();
                         }
                     }).setNegativeButton("Cancel", null));
         });
@@ -2045,7 +2133,11 @@ public class MainActivity extends AppCompatActivity {
                 .setTitle("Delete").setMessage("Delete " + item.title + "?")
                 .setPositiveButton("Delete", (d, w) -> {
                     if (deleteMediaItem(item)) { markLibraryDirty(); loadVideos(false); }
-                    else promptAllFiles();
+                    else {
+                        ArrayList<VideoItem> singleList = new ArrayList<>();
+                        singleList.add(item);
+                        requestScopedMediaDelete(singleList);
+                    }
                 }).setNegativeButton("Cancel", null)));
         bs.show();
     }
@@ -2192,9 +2284,15 @@ public class MainActivity extends AppCompatActivity {
         } else if (navMode == 0) {
             updateResumeFabVisibility();
         }
-        if (recyclerView != null && recyclerView.getAdapter() != null) {
-            recyclerView.getAdapter().notifyDataSetChanged();
-        }
+        notifyCurrentListDiff();
+    }
+
+    private void notifyCurrentListDiff() {
+        if (recyclerView == null) return;
+        RecyclerView.Adapter<?> a = recyclerView.getAdapter();
+        if (a instanceof FolderAdapter) ((FolderAdapter) a).submitList(filteredFolders);
+        else if (a instanceof VideoAdapter) ((VideoAdapter) a).submitList(filteredVideos);
+        else if (a != null) a.notifyDataSetChanged();
     }
 
     private void toggleSelectAllVisible() {
@@ -2254,10 +2352,8 @@ public class MainActivity extends AppCompatActivity {
                             Toast.makeText(this, "Renamed to " + nextName, Toast.LENGTH_SHORT).show();
                             markLibraryDirty();
                             loadVideos(false);
-                        } else if (!FileManagerHelper.hasAllFilesAccess()) {
-                            showAllFilesAccessDialog("Rename Folder");
                         } else {
-                            Toast.makeText(this, "Unable to rename folder (name may exist)", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, "Unable to rename folder (name may exist or folder is protected)", Toast.LENGTH_SHORT).show();
                         }
                     })
                     .setNegativeButton("Cancel", null));
@@ -2279,10 +2375,8 @@ public class MainActivity extends AppCompatActivity {
                         Toast.makeText(this, "Renamed", Toast.LENGTH_SHORT).show();
                         markLibraryDirty();
                         loadVideos(false);
-                    } else if (!FileManagerHelper.hasAllFilesAccess()) {
-                        showAllFilesAccessDialog("Rename File");
                     } else {
-                        Toast.makeText(this, "Unable to rename file (name may exist)", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "Unable to rename file (name may exist or file is protected)", Toast.LENGTH_SHORT).show();
                     }
                 })
                 .setNegativeButton("Cancel", null));
@@ -2339,24 +2433,23 @@ public class MainActivity extends AppCompatActivity {
                         AlertDialog waitDlg = showWaitDialog("Deleting...", "Removing selected files...");
                         scanExec.execute(() -> {
                             int okCount = 0;
-                            int failCount = 0;
+                            final ArrayList<VideoItem> failedTargets = new ArrayList<>();
                             for (VideoItem vi : targets) {
                                 if (FileManagerHelper.deleteVideoFromDevice(this, vi)) okCount++;
-                                else failCount++;
+                                else failedTargets.add(vi);
                             }
                             final int finalOk = okCount;
-                            final int finalFail = failCount;
                             mainHandler.post(() -> {
                                 if (isFinishing() || isDestroyed()) return;
                                 if (waitDlg.isShowing()) waitDlg.dismiss();
-                                if (finalFail > 0 && !FileManagerHelper.hasAllFilesAccess()) {
-                                    showAllFilesAccessDialog("Delete Files");
-                                }
                                 if (finalOk > 0) {
                                     clearSelections();
                                     Toast.makeText(this, "Deleted " + finalOk + (finalOk == 1 ? " file" : " files"), Toast.LENGTH_SHORT).show();
                                     markLibraryDirty();
                                     loadVideos(false);
+                                }
+                                if (!failedTargets.isEmpty()) {
+                                    requestScopedMediaDelete(failedTargets);
                                 }
                             });
                         });
@@ -2475,10 +2568,8 @@ public class MainActivity extends AppCompatActivity {
                         currentPickerDir = target;
                         renderPickerDirectory();
                         Toast.makeText(this, "Created " + clean, Toast.LENGTH_SHORT).show();
-                    } else if (!FileManagerHelper.hasAllFilesAccess()) {
-                        showAllFilesAccessDialog("Create Folder");
                     } else {
-                        Toast.makeText(this, "Could not create folder", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "Could not create folder here", Toast.LENGTH_SHORT).show();
                     }
                 })
                 .setNegativeButton("Cancel", null));
@@ -2501,10 +2592,6 @@ public class MainActivity extends AppCompatActivity {
             mainHandler.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 if (waitDlg.isShowing()) waitDlg.dismiss();
-                if (res.permissionDenied) {
-                    showAllFilesAccessDialog(move ? "Move Files" : "Copy Files");
-                    return;
-                }
                 if (res.succeeded > 0) {
                     closeDestinationPicker();
                     clearSelections();
@@ -2514,19 +2601,24 @@ public class MainActivity extends AppCompatActivity {
                     markLibraryDirty();
                     loadVideos(false);
                 } else {
-                    Toast.makeText(this, (move ? "Move" : "Copy") + " failed", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, (move ? "Move" : "Copy") + " failed under Android scoped storage", Toast.LENGTH_SHORT).show();
                 }
             });
         });
     }
 
-    private void showAllFilesAccessDialog(String actionTitle) {
-        UiHelper.showDialog(UiHelper.dialogBuilder(this)
-                .setTitle("All Files Access Required")
-                .setMessage("To " + actionTitle.toLowerCase(Locale.US)
-                        + " anywhere on internal storage, allow All Files Access for Zynk Player.")
-                .setPositiveButton("Allow", (d, w) -> promptAllFiles())
-                .setNegativeButton("Cancel", null));
+    private void requestScopedMediaDelete(ArrayList<VideoItem> failedItems) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && failedItems != null && !failedItems.isEmpty()) {
+            ArrayList<Uri> uris = FileManagerHelper.resolveMediaStoreUris(this, failedItems);
+            if (!uris.isEmpty()) {
+                try {
+                    PendingIntent pi = MediaStore.createDeleteRequest(getContentResolver(), uris);
+                    deleteMediaLauncher.launch(new IntentSenderRequest.Builder(pi.getIntentSender()).build());
+                    return;
+                } catch (Exception ignored) {}
+            }
+        }
+        Toast.makeText(this, "Cannot delete protected file", Toast.LENGTH_SHORT).show();
     }
 
     private void showBatchMoreMenu(View anchor) {
@@ -2688,111 +2780,12 @@ public class MainActivity extends AppCompatActivity {
 
     private void showSortSheet() {
         loadSortForCurrentScope();
-        boolean dark = prefs.isDarkMode();
-        int accent = prefs.getAccentColor();
-        int inkPrimary = NexaTheme.inkPrimary(dark);
-        int inkSecondary = NexaTheme.inkSecondary(dark);
-        int lineSubtle = NexaTheme.lineSubtle(dark);
-        int borderPop = NexaTheme.borderPopover(dark);
-
-        BottomSheetDialog bs = new BottomSheetDialog(this);
-        View v = getLayoutInflater().inflate(R.layout.dialog_sort, null);
-        bs.setContentView(v);
-        UiHelper.setupBottomSheet(bs);
-        UiHelper.applyPlainSheetSurface(v, false);
-
-        View handle = v.findViewById(R.id.sortDragHandle);
-        if (handle != null) handle.setBackgroundColor(borderPop);
-        TextView tvTitle = v.findViewById(R.id.tvSortSheetTitle);
-        if (tvTitle != null) {
-            tvTitle.setTextColor(inkPrimary);
-            tvTitle.setTypeface(NexaTheme.inter(this, 700));
-        }
-        TextView btnDone = v.findViewById(R.id.btnSortDone);
-        if (btnDone != null) {
-            btnDone.setTextColor(inkSecondary);
-            btnDone.setTypeface(NexaTheme.inter(this, 600));
-            btnDone.setOnClickListener(btn -> bs.dismiss());
-        }
-
-        LinearLayout list = v.findViewById(R.id.sortOptionsContainer);
-        if (list != null) {
-            list.removeAllViews();
-            final int normMode = FileManagerHelper.normalizeSortCriteria(sortMode);
-            final String[] labels = {
-                    "Name (A to Z)",
-                    "Name (Z to A)",
-                    "Date (Newest first)",
-                    "Date (Oldest first)",
-                    "Size (Largest first)",
-                    "Size (Smallest first)"
-            };
-            final int[] modes = {
-                    MediaLibraryScanner.SORT_NAME,
-                    MediaLibraryScanner.SORT_NAME,
-                    MediaLibraryScanner.SORT_DATE_MOD,
-                    MediaLibraryScanner.SORT_DATE_MOD,
-                    MediaLibraryScanner.SORT_SIZE,
-                    MediaLibraryScanner.SORT_SIZE
-            };
-            final boolean[] ascs = {true, false, false, true, false, true};
-
-            for (int i = 0; i < labels.length; i++) {
-                final int optMode = modes[i];
-                final boolean optAsc = ascs[i];
-                final boolean selected = (normMode == optMode && sortAsc == optAsc)
-                        || (normMode != MediaLibraryScanner.SORT_NAME && normMode != MediaLibraryScanner.SORT_DATE_MOD
-                        && normMode != MediaLibraryScanner.SORT_SIZE && i == 0);
-
-                if (i > 0) {
-                    View div = new View(this);
-                    div.setBackgroundColor(lineSubtle);
-                    list.addView(div, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, UiHelper.dp(this, 1)));
-                }
-
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setMinimumHeight(UiHelper.dp(this, 50));
-                row.setPadding(0, UiHelper.dp(this, 12), 0, UiHelper.dp(this, 12));
-                TypedValue tvAttr = new TypedValue();
-                if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tvAttr, true)) {
-                    row.setBackgroundResource(tvAttr.resourceId);
-                }
-
-                TextView lbl = new TextView(this);
-                lbl.setText(labels[i]);
-                lbl.setTextColor(selected ? inkPrimary : inkSecondary);
-                lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
-                lbl.setTypeface(NexaTheme.inter(this, selected ? 700 : 500));
-                row.addView(lbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-                int circleSz = UiHelper.dp(this, 20);
-                FrameLayout checkCircle = new FrameLayout(this);
-                checkCircle.setBackground(selected
-                        ? NexaTheme.ovalShape(accent)
-                        : NexaTheme.ovalStrokeShape(Color.TRANSPARENT, borderPop, UiHelper.dp(this, 1)));
-                if (selected) {
-                    ImageView checkIv = new ImageView(this);
-                    checkIv.setImageResource(R.drawable.ic_check_circle);
-                    checkIv.setImageTintList(ColorStateList.valueOf(Color.WHITE));
-                    int cp = UiHelper.dp(this, 4);
-                    checkIv.setPadding(cp, cp, cp, cp);
-                    checkCircle.addView(checkIv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                }
-                row.addView(checkCircle, new LinearLayout.LayoutParams(circleSz, circleSz));
-
-                row.setOnClickListener(clicked -> {
-                    sortMode = optMode;
-                    sortAsc = optAsc;
-                    prefs.setSort(PrefsManager.sortScopeKey(openFolder, category), sortMode, sortAsc);
-                    bs.dismiss();
-                    renderLocal();
-                });
-                list.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            }
-        }
-        bs.show();
+        SortSheetHelper.show(this, prefs, sortMode, sortAsc, (optMode, optAsc) -> {
+            sortMode = optMode;
+            sortAsc = optAsc;
+            prefs.setSort(PrefsManager.sortScopeKey(openFolder, category), sortMode, sortAsc);
+            renderLocal();
+        });
     }
 
     private void sortFolders(ArrayList<FolderItem> list) {
@@ -2955,12 +2948,6 @@ public class MainActivity extends AppCompatActivity {
         ArrayList<VideoItem> s = new ArrayList<>();
         s.add(target);
         playList(s, 0, false, true);
-    }
-
-    private void promptAllFiles() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
-            startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())));
-        } else Toast.makeText(this, "Storage permission required", Toast.LENGTH_SHORT).show();
     }
 
     @Override public void onBackPressed() {
