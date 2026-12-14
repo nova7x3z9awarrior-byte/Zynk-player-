@@ -1,6 +1,5 @@
 package com.nexaplay.video;
 
-import android.content.ContentUris;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -9,14 +8,15 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.text.Editable;
+import android.text.InputType;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
@@ -26,6 +26,9 @@ import android.widget.PopupWindow;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.IntentSenderRequest;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
@@ -40,13 +43,13 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.recyclerview.widget.SimpleItemAnimator;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class VaultActivity extends AppCompatActivity {
     private static final String VAULT_SORT_SCOPE = "__VAULT__";
@@ -55,7 +58,7 @@ public class VaultActivity extends AppCompatActivity {
     private PrefsManager prefs;
     private View vaultRoot, vaultTopBar, vaultHeaderDivider, vaultHeroBadge, pinArea, vaultContentArea, fabAdd;
     private View vaultSearchDrawerContainer, vaultSearchPill, vaultSubBarBlock, vaultSubBarDivider, btnVaultViewDropdown, btnVaultSort;
-    private TextView tvVaultTitle, tvPinPrompt, tvVaultEmpty, btnForgotPin, btnClearVaultSearch;
+    private TextView tvVaultTitle, tvPinPrompt, tvPinStatus, tvVaultEmpty, btnForgotPin, btnClearVaultSearch;
     private TextView tvVaultViewDrop, tvVaultCountSummary, tvVaultSortLabel;
     private ImageView btnVaultBack, btnVaultSearch, btnVaultInfo, btnBiometricPin, ivVaultHero;
     private ImageView ivVaultSearchDrawerIcon, ivVaultViewChevron, ivVaultSortIcon;
@@ -68,6 +71,9 @@ public class VaultActivity extends AppCompatActivity {
     private int revealedIndex = -1;
     private boolean cursorVisible = true;
     private boolean updatingPinText = false;
+    private boolean verifyingPin = false;
+    private boolean setupRecoveryPromptShown = false;
+    private boolean pickerFallbackScanTriggered = false;
     private boolean unlocked = false, inPickerFolders = false;
     private boolean vaultFoldersMode = true;
     private FolderItem openPickerFolder = null;
@@ -76,10 +82,63 @@ public class VaultActivity extends AppCompatActivity {
     private int vaultSortMode = MediaLibraryScanner.SORT_NAME;
     private boolean vaultSortAsc = true;
 
+    private final ExecutorService vaultBgExec = Executors.newSingleThreadExecutor();
     private final ArrayList<VideoItem> allVaultVideos = new ArrayList<>();
     private final ArrayList<FolderItem> vaultFolders = new ArrayList<>();
     private final ArrayList<VideoItem> visibleVaultVideos = new ArrayList<>();
     private final HashSet<String> pickedPaths = new HashSet<>();
+    private final ArrayList<VaultManager.LockOutcome> pendingScopedRollback = new ArrayList<>();
+    private int pendingImmediateSuccessCount = 0;
+    private final ArrayDeque<VaultManager.LockOutcome> pendingQQueue = new ArrayDeque<>();
+    private int pendingQConfirmedCount = 0;
+    private int pendingQOriginalCount = 0;
+
+    private final ActivityResultLauncher<IntentSenderRequest> vaultDeleteRequestLauncher =
+            registerForActivityResult(new ActivityResultContracts.StartIntentSenderForResult(), result -> {
+                if (!pendingQQueue.isEmpty()) {
+                    VaultManager.LockOutcome cur = pendingQQueue.pollFirst();
+                    if (result != null && result.getResultCode() == RESULT_OK) {
+                        if (cur != null && cur.item != null && cur.item.path != null) {
+                            ArrayList<String> one = new ArrayList<>(1);
+                            one.add(cur.item.path);
+                            MainActivity.removeVideosFromLibraryCache(VaultActivity.this, one);
+                        }
+                        pendingQConfirmedCount++;
+                    } else if (cur != null && cur.vaultFileName != null) {
+                        vault.deleteVaultByFileName(cur.vaultFileName);
+                    }
+                    launchNextAndroid10Delete();
+                    return;
+                }
+
+                if (pendingScopedRollback.isEmpty()) return;
+                ArrayList<VaultManager.LockOutcome> outcomes = new ArrayList<>(pendingScopedRollback);
+                int immediateOk = pendingImmediateSuccessCount;
+                pendingScopedRollback.clear();
+                pendingImmediateSuccessCount = 0;
+
+                if (result != null && result.getResultCode() == RESULT_OK) {
+                    ArrayList<String> confirmedPaths = new ArrayList<>();
+                    for (VaultManager.LockOutcome o : outcomes) {
+                        if (o.item != null && o.item.path != null) confirmedPaths.add(o.item.path);
+                    }
+                    MainActivity.removeVideosFromLibraryCache(VaultActivity.this, confirmedPaths);
+                    int total = immediateOk + confirmedPaths.size();
+                    Toast.makeText(VaultActivity.this, total + " file(s) moved to Vault", Toast.LENGTH_SHORT).show();
+                    if (unlocked && !inPickerFolders) renderVaultView();
+                } else {
+                    ArrayList<String> rollbackNames = new ArrayList<>();
+                    for (VaultManager.LockOutcome o : outcomes) {
+                        if (o.vaultFileName != null) rollbackNames.add(o.vaultFileName);
+                    }
+                    vault.deleteVaultByFileNames(rollbackNames);
+                    if (unlocked && !inPickerFolders) renderVaultView();
+                    String msg = immediateOk > 0
+                            ? (immediateOk + " moved, remaining cancelled")
+                            : "Cancelled — original files kept";
+                    Toast.makeText(VaultActivity.this, msg, Toast.LENGTH_SHORT).show();
+                }
+            });
 
     private final Handler pinHandler = new Handler(Looper.getMainLooper());
     private final Runnable cursorBlinkRunnable = new Runnable() {
@@ -95,9 +154,32 @@ public class VaultActivity extends AppCompatActivity {
         revealedIndex = -1;
         updateBoxes();
     };
+    private final Runnable lockoutTickRunnable = new Runnable() {
+        @Override public void run() {
+            if (unlocked || isFinishing() || isDestroyed()) return;
+            long remMs = vault != null ? vault.getLockoutRemainingMs() : 0L;
+            if (remMs > 0L) {
+                long secs = (remMs + 999L) / 1000L;
+                if (etHiddenPin != null) etHiddenPin.setEnabled(false);
+                if (tvPinStatus != null) {
+                    tvPinStatus.setVisibility(View.VISIBLE);
+                    tvPinStatus.setText("Too many wrong attempts. Try again in " + secs + "s");
+                }
+                pinHandler.postDelayed(this, 500L);
+            } else {
+                if (etHiddenPin != null) etHiddenPin.setEnabled(true);
+                if (tvPinStatus != null) {
+                    tvPinStatus.setText("");
+                    tvPinStatus.setVisibility(View.GONE);
+                }
+                focusNativePinKeyboard();
+            }
+        }
+    };
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         setContentView(R.layout.activity_vault);
 
@@ -140,6 +222,7 @@ public class VaultActivity extends AppCompatActivity {
         tvVaultTitle = findViewById(R.id.tvVaultTitle);
         btnVaultInfo = findViewById(R.id.btnVaultInfo);
         tvPinPrompt = findViewById(R.id.tvPinPrompt);
+        tvPinStatus = findViewById(R.id.tvPinStatus);
         tvVaultEmpty = findViewById(R.id.tvVaultEmpty);
         btnForgotPin = findViewById(R.id.btnForgotPin);
         btnBiometricPin = findViewById(R.id.btnBiometricPin);
@@ -202,7 +285,7 @@ public class VaultActivity extends AppCompatActivity {
             } catch (Exception ignored) {}
             AlertDialog.Builder dlg = UiHelper.dialogBuilder(this)
                     .setTitle("Private Vault")
-                    .setMessage("Media files here are encrypted with AES-256 inside private storage and hidden from all gallery apps.");
+                    .setMessage("Media files here are fully encrypted with AES-256 inside private storage and hidden from all gallery apps.");
             if (hasBio) {
                 boolean enabled = prefs.isVaultBiometricEnabled();
                 dlg.setNeutralButton(enabled ? "Disable Biometric" : "Enable Biometric", (d, w) -> {
@@ -211,14 +294,22 @@ public class VaultActivity extends AppCompatActivity {
                     Toast.makeText(this, next ? "Vault biometric unlock enabled" : "Vault biometric unlock disabled", Toast.LENGTH_SHORT).show();
                 });
             }
+            dlg.setNegativeButton(vault.hasRecoverySecret() ? "Change Recovery" : "Set Recovery",
+                    (d, w) -> showRecoverySetupDialog(false, null));
             dlg.setPositiveButton("OK", null);
             UiHelper.showDialog(dlg);
         });
-        btnForgotPin.setOnClickListener(v -> UiHelper.showDialog(UiHelper.dialogBuilder(this)
-                .setTitle("Reset PIN")
-                .setMessage("Verify with biometrics to set a new PIN.")
-                .setPositiveButton("Use Biometric", (d, w) -> tryBiometric(true))
-                .setNegativeButton("Cancel", null)));
+        btnForgotPin.setOnClickListener(v -> {
+            if (vault.hasRecoverySecret()) {
+                showRecoveryVerifyDialog();
+            } else if (isBiometricHardwareAvailable() && prefs.isVaultBiometricEnabled()) {
+                UiHelper.showDialog(UiHelper.dialogBuilder(this)
+                        .setTitle("Reset PIN")
+                        .setMessage("Verify with biometrics to set a new PIN.")
+                        .setPositiveButton("Use Biometric", (d, w) -> tryBiometric(true))
+                        .setNegativeButton("Cancel", null));
+            }
+        });
 
         btnBiometricPin.setOnClickListener(v -> tryBiometric(false));
 
@@ -239,7 +330,7 @@ public class VaultActivity extends AppCompatActivity {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
             @Override public void afterTextChanged(Editable s) {
-                if (updatingPinText || unlocked) return;
+                if (updatingPinText || unlocked || verifyingPin) return;
                 String digits = s.toString().replaceAll("[^0-9]", "");
                 if (digits.length() > 4) digits = digits.substring(0, 4);
                 if (!digits.equals(s.toString())) {
@@ -265,10 +356,8 @@ public class VaultActivity extends AppCompatActivity {
             }
         });
 
-        boolean hasBiometric = false;
-        try {
-            hasBiometric = BiometricManager.from(this).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) == BiometricManager.BIOMETRIC_SUCCESS;
-        } catch (Exception ignored) {}
+        boolean hasBiometric = isBiometricHardwareAvailable();
+        boolean bioAllowed = hasBiometric && prefs.isVaultBiometricEnabled();
 
         if (!vault.hasPin()) {
             pinMode = "create";
@@ -278,14 +367,36 @@ public class VaultActivity extends AppCompatActivity {
         } else {
             pinMode = "unlock";
             tvPinPrompt.setText("Enter your PIN");
-            boolean bioAllowed = hasBiometric && prefs.isVaultBiometricEnabled();
             btnBiometricPin.setVisibility(bioAllowed ? View.VISIBLE : View.GONE);
-            btnForgotPin.setVisibility(hasBiometric ? View.VISIBLE : View.GONE);
-            if (bioAllowed) tryBiometric(false);
+            btnForgotPin.setVisibility((vault.hasRecoverySecret() || bioAllowed) ? View.VISIBLE : View.GONE);
+            if (vault.getLockoutRemainingMs() > 0L) {
+                startLockoutCountdown();
+            } else {
+                int fails = vault.getFailedPinAttempts();
+                if (fails > 0 && tvPinStatus != null) {
+                    int rem = vault.getRemainingPinAttempts();
+                    tvPinStatus.setVisibility(View.VISIBLE);
+                    tvPinStatus.setText(rem + (rem == 1 ? " attempt left" : " attempts left"));
+                }
+                if (bioAllowed) tryBiometric(false);
+            }
         }
         updateBoxes();
         pinHandler.postDelayed(cursorBlinkRunnable, 520L);
         pinHandler.postDelayed(this::focusNativePinKeyboard, 180L);
+    }
+
+    private boolean isBiometricHardwareAvailable() {
+        try {
+            return BiometricManager.from(this).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) == BiometricManager.BIOMETRIC_SUCCESS;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private void startLockoutCountdown() {
+        pinHandler.removeCallbacks(lockoutTickRunnable);
+        pinHandler.post(lockoutTickRunnable);
     }
 
     private void applyVaultTheme() {
@@ -443,10 +554,11 @@ public class VaultActivity extends AppCompatActivity {
     @Override protected void onDestroy() {
         super.onDestroy();
         pinHandler.removeCallbacksAndMessages(null);
+        vaultBgExec.shutdownNow();
     }
 
     private void focusNativePinKeyboard() {
-        if (unlocked || etHiddenPin == null) return;
+        if (unlocked || etHiddenPin == null || !etHiddenPin.isEnabled()) return;
         etHiddenPin.requestFocus();
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (imm != null) imm.showSoftInput(etHiddenPin, InputMethodManager.SHOW_IMPLICIT);
@@ -471,42 +583,248 @@ public class VaultActivity extends AppCompatActivity {
     }
 
     private void submitEnteredPin() {
-        if (unlocked || entered.length() < 4) return;
+        if (unlocked || verifyingPin || entered.length() < 4) return;
         String curPin = entered;
         if ("create".equals(pinMode)) {
             firstPin = curPin;
             pinMode = "confirm";
             tvPinPrompt.setText("Confirm your PIN");
+            if (tvPinStatus != null) tvPinStatus.setVisibility(View.GONE);
             setHiddenPinValue("");
         } else if ("confirm".equals(pinMode)) {
             if (firstPin.equals(curPin)) {
-                vault.setPin(firstPin);
-                unlockSuccess();
+                showRecoverySetupDialog(true, firstPin);
             } else {
                 Toast.makeText(this, "PINs do not match", Toast.LENGTH_SHORT).show();
                 pinMode = "create";
                 tvPinPrompt.setText("Create 4-Digit PIN");
                 setHiddenPinValue("");
             }
-        } else {
-            if (vault.verifyPin(curPin)) {
-                unlockSuccess();
+        } else if ("reset_create".equals(pinMode)) {
+            firstPin = curPin;
+            pinMode = "reset_confirm";
+            tvPinPrompt.setText("Confirm your new PIN");
+            if (tvPinStatus != null) tvPinStatus.setVisibility(View.GONE);
+            setHiddenPinValue("");
+        } else if ("reset_confirm".equals(pinMode)) {
+            if (firstPin.equals(curPin)) {
+                verifyingPin = true;
+                vaultBgExec.execute(() -> {
+                    vault.setPin(firstPin);
+                    runOnUiThread(() -> {
+                        verifyingPin = false;
+                        if (isFinishing() || isDestroyed()) return;
+                        Toast.makeText(this, "Vault PIN updated", Toast.LENGTH_SHORT).show();
+                        unlockSuccess();
+                    });
+                });
             } else {
-                Toast.makeText(this, "Wrong PIN", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "PINs do not match", Toast.LENGTH_SHORT).show();
+                pinMode = "reset_create";
+                tvPinPrompt.setText("Create New 4-Digit PIN");
                 setHiddenPinValue("");
             }
+        } else {
+            if (vault.getLockoutRemainingMs() > 0L) {
+                setHiddenPinValue("");
+                startLockoutCountdown();
+                return;
+            }
+            verifyingPin = true;
+            vaultBgExec.execute(() -> {
+                VaultManager.PinCheckResult res = vault.checkPinWithLockout(curPin);
+                runOnUiThread(() -> {
+                    verifyingPin = false;
+                    if (isFinishing() || isDestroyed()) return;
+                    if (res.success) {
+                        if (tvPinStatus != null) {
+                            tvPinStatus.setText("");
+                            tvPinStatus.setVisibility(View.GONE);
+                        }
+                        unlockSuccess();
+                    } else if (res.lockedOut) {
+                        setHiddenPinValue("");
+                        startLockoutCountdown();
+                    } else {
+                        if (tvPinStatus != null) {
+                            tvPinStatus.setVisibility(View.VISIBLE);
+                            tvPinStatus.setText("Wrong PIN • " + res.remainingAttempts
+                                    + (res.remainingAttempts == 1 ? " attempt left" : " attempts left"));
+                        }
+                        setHiddenPinValue("");
+                    }
+                });
+            });
         }
+    }
+
+    private void showRecoverySetupDialog(boolean initialSetup, final String pendingPin) {
+        boolean dark = prefs.isDarkMode();
+        int inkPrimary = NexaTheme.inkPrimary(dark);
+        int inkSecondary = NexaTheme.inkSecondary(dark);
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        int pad = UiHelper.dp(this, 20);
+        container.setPadding(pad, UiHelper.dp(this, 10), pad, UiHelper.dp(this, 4));
+
+        TextView hintMsg = new TextView(this);
+        hintMsg.setText("Create a Recovery Password or PIN (at least 4 characters). You will need it if you ever forget your Vault PIN.");
+        hintMsg.setTextColor(inkSecondary);
+        hintMsg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        hintMsg.setTypeface(NexaTheme.inter(this, 400));
+        container.addView(hintMsg);
+
+        EditText etRec1 = new EditText(this);
+        etRec1.setHint("Recovery Password / PIN");
+        etRec1.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        etRec1.setTextColor(inkPrimary);
+        etRec1.setHintTextColor(inkSecondary);
+        etRec1.setTypeface(NexaTheme.inter(this, 500));
+        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp1.topMargin = UiHelper.dp(this, 12);
+        container.addView(etRec1, lp1);
+
+        EditText etRec2 = new EditText(this);
+        etRec2.setHint("Confirm Recovery Password / PIN");
+        etRec2.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        etRec2.setTextColor(inkPrimary);
+        etRec2.setHintTextColor(inkSecondary);
+        etRec2.setTypeface(NexaTheme.inter(this, 500));
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp2.topMargin = UiHelper.dp(this, 8);
+        container.addView(etRec2, lp2);
+
+        AlertDialog.Builder b = UiHelper.dialogBuilder(this)
+                .setTitle(initialSetup ? "Set Recovery Password" : (vault.hasRecoverySecret() ? "Change Recovery Password" : "Set Recovery Password"))
+                .setView(container)
+                .setCancelable(!initialSetup)
+                .setPositiveButton("Save", null)
+                .setNegativeButton("Cancel", (d, w) -> {
+                    if (initialSetup) {
+                        firstPin = "";
+                        pinMode = "create";
+                        tvPinPrompt.setText("Create 4-Digit PIN");
+                        setHiddenPinValue("");
+                        Toast.makeText(this, "Recovery password is required to finish setup", Toast.LENGTH_SHORT).show();
+                        focusNativePinKeyboard();
+                    }
+                });
+
+        AlertDialog dlg = UiHelper.showDialog(b);
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String s1 = etRec1.getText() != null ? etRec1.getText().toString().trim() : "";
+            String s2 = etRec2.getText() != null ? etRec2.getText().toString().trim() : "";
+            if (s1.length() < 4) {
+                Toast.makeText(this, "Enter at least 4 characters", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (!s1.equals(s2)) {
+                Toast.makeText(this, "Recovery passwords do not match", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            dlg.dismiss();
+            verifyingPin = true;
+            vaultBgExec.execute(() -> {
+                if (initialSetup && pendingPin != null) {
+                    vault.setPin(pendingPin);
+                }
+                vault.setRecoverySecret(s1);
+                runOnUiThread(() -> {
+                    verifyingPin = false;
+                    if (isFinishing() || isDestroyed()) return;
+                    Toast.makeText(this, initialSetup ? "Vault PIN & Recovery Password saved" : "Recovery Password updated", Toast.LENGTH_SHORT).show();
+                    if (initialSetup && !unlocked) {
+                        unlockSuccess();
+                    }
+                });
+            });
+        });
+    }
+
+    private void showRecoveryVerifyDialog() {
+        boolean dark = prefs.isDarkMode();
+        int inkPrimary = NexaTheme.inkPrimary(dark);
+        int inkSecondary = NexaTheme.inkSecondary(dark);
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        int pad = UiHelper.dp(this, 20);
+        container.setPadding(pad, UiHelper.dp(this, 10), pad, UiHelper.dp(this, 4));
+
+        TextView msg = new TextView(this);
+        msg.setText("Enter your Recovery Password to reset your Vault PIN.");
+        msg.setTextColor(inkSecondary);
+        msg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        msg.setTypeface(NexaTheme.inter(this, 400));
+        container.addView(msg);
+
+        EditText etRec = new EditText(this);
+        etRec.setHint("Recovery Password / PIN");
+        etRec.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        etRec.setTextColor(inkPrimary);
+        etRec.setHintTextColor(inkSecondary);
+        etRec.setTypeface(NexaTheme.inter(this, 500));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = UiHelper.dp(this, 12);
+        container.addView(etRec, lp);
+
+        AlertDialog dlg = UiHelper.showDialog(UiHelper.dialogBuilder(this)
+                .setTitle("Recover Vault PIN")
+                .setView(container)
+                .setPositiveButton("Verify", null)
+                .setNegativeButton("Cancel", null));
+
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String rec = etRec.getText() != null ? etRec.getText().toString().trim() : "";
+            if (rec.isEmpty()) {
+                Toast.makeText(this, "Enter recovery password", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            vaultBgExec.execute(() -> {
+                boolean ok = vault.verifyRecoverySecret(rec);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (ok) {
+                        dlg.dismiss();
+                        vault.resetPinLockout();
+                        pinHandler.removeCallbacks(lockoutTickRunnable);
+                        if (etHiddenPin != null) etHiddenPin.setEnabled(true);
+                        if (tvPinStatus != null) {
+                            tvPinStatus.setText("");
+                            tvPinStatus.setVisibility(View.GONE);
+                        }
+                        pinMode = "reset_create";
+                        firstPin = "";
+                        setHiddenPinValue("");
+                        tvPinPrompt.setText("Create New 4-Digit PIN");
+                        focusNativePinKeyboard();
+                    } else {
+                        Toast.makeText(this, "Incorrect recovery password", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            });
+        });
     }
 
     private void tryBiometric(boolean resetOnAuth) {
         try {
-            if (BiometricManager.from(this).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) != BiometricManager.BIOMETRIC_SUCCESS) return;
+            if (!isBiometricHardwareAvailable()) return;
+            if (!prefs.isVaultBiometricEnabled()) return;
             new BiometricPrompt(this, ContextCompat.getMainExecutor(this), new BiometricPrompt.AuthenticationCallback() {
                 @Override public void onAuthenticationSucceeded(@NonNull BiometricPrompt.AuthenticationResult r) {
+                    vault.resetPinLockout();
+                    pinHandler.removeCallbacks(lockoutTickRunnable);
+                    if (etHiddenPin != null) etHiddenPin.setEnabled(true);
+                    if (tvPinStatus != null) {
+                        tvPinStatus.setText("");
+                        tvPinStatus.setVisibility(View.GONE);
+                    }
                     if (resetOnAuth) {
-                        pinMode = "create";
+                        pinMode = "reset_create";
+                        firstPin = "";
                         setHiddenPinValue("");
-                        tvPinPrompt.setText("Create New PIN");
+                        tvPinPrompt.setText("Create New 4-Digit PIN");
                         focusNativePinKeyboard();
                     } else {
                         unlockSuccess();
@@ -557,6 +875,7 @@ public class VaultActivity extends AppCompatActivity {
         unlocked = true;
         pinHandler.removeCallbacks(cursorBlinkRunnable);
         pinHandler.removeCallbacks(maskDigitRunnable);
+        pinHandler.removeCallbacks(lockoutTickRunnable);
         hideNativeKeyboard();
         applyVaultTheme();
         tvVaultTitle.setVisibility(View.VISIBLE);
@@ -566,6 +885,25 @@ public class VaultActivity extends AppCompatActivity {
         pinArea.setVisibility(View.GONE);
         vaultContentArea.setVisibility(View.VISIBLE);
         renderVaultView();
+        if (!vault.hasRecoverySecret() && !setupRecoveryPromptShown) {
+            setupRecoveryPromptShown = true;
+            UiHelper.showDialog(UiHelper.dialogBuilder(this)
+                    .setTitle("Add Recovery Password")
+                    .setMessage("Protect access to your Vault in case you forget your 4-digit PIN.")
+                    .setPositiveButton("Set Now", (d, w) -> showRecoverySetupDialog(false, null))
+                    .setNegativeButton("Later", null));
+        }
+    }
+
+    private void updateMoveToVaultFooterButton() {
+        int count = pickedPaths.size();
+        boolean show = inPickerFolders && openPickerFolder != null && count > 0;
+        btnConfirmEncrypt.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) {
+            btnConfirmEncrypt.setText("Move to Vault (" + count + ")");
+        }
+        int bottomPad = show ? UiHelper.dp(this, 88) : (inPickerFolders ? UiHelper.dp(this, 16) : UiHelper.dp(this, 96));
+        recycler.setPadding(recycler.getPaddingLeft(), recycler.getPaddingTop(), recycler.getPaddingRight(), bottomPad);
     }
 
     private void renderVaultView() {
@@ -575,16 +913,60 @@ public class VaultActivity extends AppCompatActivity {
             if (vaultSubBarBlock != null) vaultSubBarBlock.setVisibility(View.GONE);
             if (openPickerFolder == null) {
                 tvVaultTitle.setText("Select Folder");
-                btnConfirmEncrypt.setVisibility(View.GONE);
-                ArrayList<FolderItem> folders = MainActivity.getCachedFolders(this);
-                tvVaultEmpty.setText("No folders found");
-                tvVaultEmpty.setVisibility(folders.isEmpty() ? View.VISIBLE : View.GONE);
+                updateMoveToVaultFooterButton();
+                ArrayList<FolderItem> rawFolders = MainActivity.getCachedFolders(this);
+                ArrayList<FolderItem> folders = new ArrayList<>();
+                for (FolderItem f : rawFolders) {
+                    if (f != null && f.videos != null && !f.videos.isEmpty()) folders.add(f);
+                }
+                if (folders.isEmpty() && !pickerFallbackScanTriggered) {
+                    pickerFallbackScanTriggered = true;
+                    tvVaultEmpty.setText("Scanning folders...");
+                    tvVaultEmpty.setVisibility(View.VISIBLE);
+                    vaultBgExec.execute(() -> {
+                        MediaLibraryScanner.ScanResult sr = MediaLibraryScanner.scanDevice(VaultActivity.this, prefs);
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            if (sr != null && sr.folders != null) {
+                                ArrayList<FolderItem> scanned = new ArrayList<>();
+                                for (FolderItem f : sr.folders) {
+                                    if (f != null && f.videos != null && !f.videos.isEmpty()) scanned.add(f);
+                                }
+                                tvVaultEmpty.setText("No folders found");
+                                tvVaultEmpty.setVisibility(scanned.isEmpty() ? View.VISIBLE : View.GONE);
+                                if (inPickerFolders && openPickerFolder == null) {
+                                    if (recycler.getAdapter() instanceof FolderAdapter) {
+                                        ((FolderAdapter) recycler.getAdapter()).submitList(scanned);
+                                    } else {
+                                        recycler.setAdapter(new FolderAdapter(scanned, prefs, false, false, new FolderAdapter.OnFolderClick() {
+                                            @Override public void onClick(FolderItem f) {
+                                                openPickerFolder = f;
+                                                pickedPaths.clear();
+                                                renderVaultView();
+                                            }
+                                            @Override public void onMore(FolderItem f, View anchor) {}
+                                        }));
+                                    }
+                                }
+                            } else {
+                                tvVaultEmpty.setText("No folders found");
+                            }
+                        });
+                    });
+                } else {
+                    tvVaultEmpty.setText("No folders found");
+                    tvVaultEmpty.setVisibility(folders.isEmpty() ? View.VISIBLE : View.GONE);
+                }
                 RecyclerView.Adapter<?> cur = recycler.getAdapter();
                 if (cur instanceof FolderAdapter) {
                     ((FolderAdapter) cur).submitList(folders);
                 } else {
-                    recycler.setAdapter(new FolderAdapter(folders, prefs, false, new FolderAdapter.OnFolderClick() {
-                        @Override public void onClick(FolderItem f) { openPickerFolder = f; renderVaultView(); }
+                    recycler.setAdapter(new FolderAdapter(folders, prefs, false, false, new FolderAdapter.OnFolderClick() {
+                        @Override public void onClick(FolderItem f) {
+                            openPickerFolder = f;
+                            pickedPaths.clear();
+                            renderVaultView();
+                        }
                         @Override public void onMore(FolderItem f, View anchor) {}
                     }));
                 }
@@ -592,18 +974,19 @@ public class VaultActivity extends AppCompatActivity {
                 tvVaultTitle.setText(openPickerFolder.name);
                 tvVaultEmpty.setText("No videos in this folder");
                 tvVaultEmpty.setVisibility(openPickerFolder.videos.isEmpty() ? View.VISIBLE : View.GONE);
-                btnConfirmEncrypt.setVisibility(View.VISIBLE);
-                btnConfirmEncrypt.setText("Encrypt Selected (" + pickedPaths.size() + ")");
+                updateMoveToVaultFooterButton();
                 RecyclerView.Adapter<?> cur = recycler.getAdapter();
-                if (cur instanceof VideoAdapter) {
+                if (cur instanceof VideoAdapter && ((VideoAdapter) cur).isPickerMode()) {
                     ((VideoAdapter) cur).submitList(openPickerFolder.videos);
                 } else {
                     recycler.setAdapter(new VideoAdapter(openPickerFolder.videos, pickedPaths, prefs, true, false, new VideoAdapter.OnVideoAction() {
                         @Override public void onPlay(int pos) {}
                         @Override public void onMore(VideoItem item, View anchor) {}
                         @Override public void onToggleSelect(VideoItem item) {
-                            if (pickedPaths.contains(item.path)) pickedPaths.remove(item.path); else pickedPaths.add(item.path);
-                            btnConfirmEncrypt.setText("Encrypt Selected (" + pickedPaths.size() + ")");
+                            if (item == null || item.path == null) return;
+                            if (pickedPaths.contains(item.path)) pickedPaths.remove(item.path);
+                            else pickedPaths.add(item.path);
+                            updateMoveToVaultFooterButton();
                             if (recycler.getAdapter() instanceof VideoAdapter) {
                                 ((VideoAdapter) recycler.getAdapter()).submitList(openPickerFolder.videos);
                             }
@@ -617,6 +1000,7 @@ public class VaultActivity extends AppCompatActivity {
         if (btnVaultSearch != null) btnVaultSearch.setVisibility(View.VISIBLE);
         if (vaultSubBarBlock != null) vaultSubBarBlock.setVisibility(View.VISIBLE);
         btnConfirmEncrypt.setVisibility(View.GONE);
+        recycler.setPadding(recycler.getPaddingLeft(), recycler.getPaddingTop(), recycler.getPaddingRight(), UiHelper.dp(this, 96));
         fabAdd.setVisibility(View.VISIBLE);
         allVaultVideos.clear();
         allVaultVideos.addAll(vault.getVaultVideos());
@@ -706,7 +1090,7 @@ public class VaultActivity extends AppCompatActivity {
 
     private void attachVaultVideoAdapter() {
         RecyclerView.Adapter<?> cur = recycler.getAdapter();
-        if (cur instanceof VideoAdapter) {
+        if (cur instanceof VideoAdapter && !((VideoAdapter) cur).isPickerMode()) {
             ((VideoAdapter) cur).submitList(visibleVaultVideos);
             return;
         }
@@ -757,25 +1141,52 @@ public class VaultActivity extends AppCompatActivity {
         });
         UiHelper.addSheetRow(this, c, bs, R.drawable.ic_vault, "Unlock & Restore Folder", null, false, () -> {
             AlertDialog waitDlg = showWaitDialog("Unlocking", "Restoring folder...");
-            new Thread(() -> {
+            vaultBgExec.execute(() -> {
+                int ok = 0;
+                String lastRelocated = null;
                 for (VideoItem vi : new ArrayList<>(f.videos)) {
-                    vault.restoreFromVault(vi);
+                    VaultManager.RestoreResult res = vault.restoreFromVaultDetailed(vi);
+                    if (res.success) {
+                        ok++;
+                        if (res.relocated && res.displayPath != null) lastRelocated = res.displayPath;
+                    }
                 }
+                final int restored = ok;
+                final String relocatedDir = lastRelocated;
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     if (waitDlg.isShowing()) waitDlg.dismiss();
                     MainActivity.markLibraryDirty();
+                    if (restored > 0) {
+                        Toast.makeText(VaultActivity.this,
+                                relocatedDir != null ? ("Restored " + restored + " video(s) to " + relocatedDir)
+                                        : ("Restored " + restored + " video(s)"),
+                                Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(VaultActivity.this, "Unable to restore folder", Toast.LENGTH_SHORT).show();
+                    }
                     renderVaultView();
                 });
-            }).start();
+            });
         });
         UiHelper.addSheetRow(this, c, bs, R.drawable.ic_delete, "Delete Folder Permanently", null, true, () -> {
             UiHelper.showDialog(UiHelper.dialogBuilder(this)
                     .setTitle("Delete Folder")
                     .setMessage("Permanently delete " + f.videos.size() + " private video(s) in " + f.name + "?")
                     .setPositiveButton("Delete", (d, w) -> {
-                        for (VideoItem vi : new ArrayList<>(f.videos)) vault.deleteVaultItem(vi);
-                        renderVaultView();
+                        AlertDialog waitDlg = showWaitDialog("Deleting", "Removing private videos...");
+                        ArrayList<String> names = new ArrayList<>();
+                        for (VideoItem vi : f.videos) {
+                            if (vi != null && vi.vaultFileName != null) names.add(vi.vaultFileName);
+                        }
+                        vaultBgExec.execute(() -> {
+                            vault.deleteVaultByFileNames(names);
+                            runOnUiThread(() -> {
+                                if (isFinishing() || isDestroyed()) return;
+                                if (waitDlg.isShowing()) waitDlg.dismiss();
+                                renderVaultView();
+                            });
+                        });
                     })
                     .setNegativeButton("Cancel", null));
         });
@@ -820,23 +1231,37 @@ public class VaultActivity extends AppCompatActivity {
         });
         UiHelper.addSheetRow(this, c, bs, R.drawable.ic_vault, "Unlock & Restore", null, false, () -> {
             AlertDialog waitDlg = showWaitDialog("Unlocking", "Restoring...");
-            new Thread(() -> {
-                vault.restoreFromVault(item);
+            vaultBgExec.execute(() -> {
+                VaultManager.RestoreResult res = vault.restoreFromVaultDetailed(item);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     if (waitDlg.isShowing()) waitDlg.dismiss();
                     MainActivity.markLibraryDirty();
+                    if (res.success) {
+                        Toast.makeText(VaultActivity.this,
+                                res.relocated && res.displayPath != null ? ("Restored to " + res.displayPath) : "Restored from Vault",
+                                Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(VaultActivity.this, "Unable to restore file", Toast.LENGTH_SHORT).show();
+                    }
                     renderVaultView();
                 });
-            }).start();
+            });
         });
         UiHelper.addSheetRow(this, c, bs, R.drawable.ic_delete, "Delete Permanently", null, true, () -> {
             UiHelper.showDialog(UiHelper.dialogBuilder(this)
                     .setTitle("Delete Permanently")
                     .setMessage("Delete \"" + item.title + "\" permanently from Private Vault?")
                     .setPositiveButton("Delete", (d, w) -> {
-                        vault.deleteVaultItem(item);
-                        renderVaultView();
+                        AlertDialog waitDlg = showWaitDialog("Deleting", "Removing private video...");
+                        vaultBgExec.execute(() -> {
+                            vault.deleteVaultItem(item);
+                            runOnUiThread(() -> {
+                                if (isFinishing() || isDestroyed()) return;
+                                if (waitDlg.isShowing()) waitDlg.dismiss();
+                                renderVaultView();
+                            });
+                        });
                     })
                     .setNegativeButton("Cancel", null));
         });
@@ -874,54 +1299,117 @@ public class VaultActivity extends AppCompatActivity {
     }
 
     private void encryptSelected() {
-        if (pickedPaths.isEmpty() || openPickerFolder == null) { Toast.makeText(this, "Select items first", Toast.LENGTH_SHORT).show(); return; }
+        if (pickedPaths.isEmpty() || openPickerFolder == null) {
+            Toast.makeText(this, "Select videos first", Toast.LENGTH_SHORT).show();
+            return;
+        }
         ArrayList<VideoItem> targets = new ArrayList<>();
-        for (VideoItem v : openPickerFolder.videos) if (pickedPaths.contains(v.path)) targets.add(v);
-        AlertDialog waitDlg = showWaitDialog("Locking", "Securing media...");
-        new Thread(() -> {
-            ArrayList<Uri> delUris = new ArrayList<>();
-            int ok = 0;
+        for (VideoItem v : openPickerFolder.videos) {
+            if (v != null && v.path != null && pickedPaths.contains(v.path)) targets.add(v);
+        }
+        if (targets.isEmpty()) return;
+
+        AlertDialog waitDlg = showWaitDialog("Moving to Vault", "Encrypting " + targets.size() + (targets.size() == 1 ? " video..." : " videos..."));
+        vaultBgExec.execute(() -> {
+            ArrayList<String> removedPaths = new ArrayList<>();
+            ArrayList<VaultManager.LockOutcome> pendingScoped = new ArrayList<>();
+            int failed = 0;
+
             for (VideoItem item : targets) {
-                if (vault.encryptIntoVault(item)) { ok++; continue; }
-                Uri uri = null;
-                boolean isSaf = item.path != null && item.path.startsWith("content://");
-                if (isSaf) {
-                    uri = Uri.parse(item.path);
-                } else if (item.id != null) {
-                    try {
-                        uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, Long.parseLong(item.id));
-                    } catch (Exception ignored) {}
-                }
-                if (uri != null) {
-                    File tmp = null;
-                    try {
-                        tmp = new File(getCacheDir(), "vtmp_" + System.nanoTime());
-                        try (InputStream in = getContentResolver().openInputStream(uri); FileOutputStream out = new FileOutputStream(tmp)) {
-                            if (in != null) { byte[] b = new byte[262144]; int n; while ((n = in.read(b)) != -1) out.write(b, 0, n); }
-                        }
-                        if (vault.encryptImportedFile(item, tmp)) {
-                            ok++;
-                            if (isSaf) {
-                                try { DocumentsContract.deleteDocument(getContentResolver(), uri); } catch (Exception ignored) {}
-                            } else {
-                                delUris.add(uri);
-                            }
-                        }
-                    } catch (Exception ignored) {} finally { if (tmp != null) tmp.delete(); }
+                VaultManager.LockOutcome out = vault.lockVideoIntoVault(item);
+                if (out.status == VaultManager.LockOutcome.Status.LOCKED_AND_REMOVED) {
+                    if (item.path != null) removedPaths.add(item.path);
+                } else if (out.status == VaultManager.LockOutcome.Status.LOCKED_PENDING_DELETE) {
+                    pendingScoped.add(out);
+                } else {
+                    failed++;
                 }
             }
-            int finalOk = ok;
+
+            final int failedCount = failed;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 if (waitDlg.isShowing()) waitDlg.dismiss();
-                pickedPaths.clear(); inPickerFolders = false; openPickerFolder = null; MainActivity.markLibraryDirty();
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !delUris.isEmpty()) {
-                    try { startIntentSenderForResult(MediaStore.createDeleteRequest(getContentResolver(), delUris).getIntentSender(), 420, null, 0, 0, 0); } catch (Exception ignored) {}
+
+                if (!removedPaths.isEmpty()) {
+                    MainActivity.removeVideosFromLibraryCache(VaultActivity.this, removedPaths);
                 }
-                Toast.makeText(this, finalOk + " item(s) locked", Toast.LENGTH_SHORT).show();
+
+                pickedPaths.clear();
+                inPickerFolders = false;
+                openPickerFolder = null;
+
+                if (!pendingScoped.isEmpty()) {
+                    ArrayList<Uri> uris = new ArrayList<>();
+                    for (VaultManager.LockOutcome o : pendingScoped) {
+                        if (o.mediaStoreUri != null) uris.add(o.mediaStoreUri);
+                    }
+                    boolean launched = false;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !uris.isEmpty()) {
+                        try {
+                            pendingScopedRollback.clear();
+                            pendingScopedRollback.addAll(pendingScoped);
+                            pendingImmediateSuccessCount = removedPaths.size();
+                            IntentSenderRequest req = new IntentSenderRequest.Builder(
+                                    MediaStore.createDeleteRequest(getContentResolver(), uris).getIntentSender()
+                            ).build();
+                            vaultDeleteRequestLauncher.launch(req);
+                            launched = true;
+                        } catch (Exception ignored) {
+                            pendingScopedRollback.clear();
+                            pendingImmediateSuccessCount = 0;
+                        }
+                    } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+                        pendingQQueue.clear();
+                        pendingQQueue.addAll(pendingScoped);
+                        pendingQConfirmedCount = removedPaths.size();
+                        pendingQOriginalCount = removedPaths.size() + pendingScoped.size();
+                        launched = launchNextAndroid10Delete();
+                    }
+                    if (!launched) {
+                        ArrayList<String> rollbackNames = new ArrayList<>();
+                        for (VaultManager.LockOutcome o : pendingScoped) {
+                            if (o.vaultFileName != null) rollbackNames.add(o.vaultFileName);
+                        }
+                        vault.deleteVaultByFileNames(rollbackNames);
+                        Toast.makeText(this, "Unable to remove original file(s)", Toast.LENGTH_SHORT).show();
+                    }
+                } else {
+                    if (!removedPaths.isEmpty()) {
+                        Toast.makeText(this, removedPaths.size() + " file(s) moved to Vault", Toast.LENGTH_SHORT).show();
+                    } else if (failedCount > 0) {
+                        Toast.makeText(this, "Unable to move selected file(s)", Toast.LENGTH_SHORT).show();
+                    }
+                }
                 renderVaultView();
             });
-        }).start();
+        });
+    }
+
+    private boolean launchNextAndroid10Delete() {
+        while (!pendingQQueue.isEmpty()) {
+            VaultManager.LockOutcome next = pendingQQueue.peekFirst();
+            if (next != null && next.pendingDeleteIntent != null) {
+                try {
+                    vaultDeleteRequestLauncher.launch(new IntentSenderRequest.Builder(
+                            next.pendingDeleteIntent.getIntentSender()).build());
+                    return true;
+                } catch (Exception ignored) {}
+            }
+            VaultManager.LockOutcome bad = pendingQQueue.pollFirst();
+            if (bad != null && bad.vaultFileName != null) {
+                vault.deleteVaultByFileName(bad.vaultFileName);
+            }
+        }
+        if (pendingQConfirmedCount > 0) {
+            Toast.makeText(this, pendingQConfirmedCount + " file(s) moved to Vault", Toast.LENGTH_SHORT).show();
+        } else if (pendingQOriginalCount > 0) {
+            Toast.makeText(this, "Cancelled — original files kept", Toast.LENGTH_SHORT).show();
+        }
+        pendingQConfirmedCount = 0;
+        pendingQOriginalCount = 0;
+        if (unlocked && !inPickerFolders) renderVaultView();
+        return false;
     }
 
     private AlertDialog showWaitDialog(String title, String message) {

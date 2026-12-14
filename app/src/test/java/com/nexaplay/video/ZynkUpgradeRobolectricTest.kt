@@ -285,5 +285,365 @@ class ZynkUpgradeRobolectricTest {
         val mainSrc = srcFiles.first { it.name == "MainActivity.java" }.readText()
         assertFalse(mainSrc.contains("0xFFF3F4F6"))
         assertTrue(mainSrc.contains("SortSheetHelper.show("))
+        assertFalse(mainSrc.contains("UiHelper.addSheetRow(this, c, bs, R.drawable.ic_vault, \"Move to Private Folder\""))
+    }
+
+    @Test
+    fun vaultManager_locksAndRemovesOriginalSinglePass_andRepositoryEvictsMovedPaths() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val db = ZynkDatabase.createInMemory(ctx)
+        val prefs = ctx.getSharedPreferences("zynk_vault_test_prefs", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val repo = ZynkMediaRepository.createForTests(ctx, db, prefs)
+        repo.ensureHydratedBlocking()
+
+        val tmpDir = kotlin.io.path.createTempDirectory("zynk_vault_e2e").toFile()
+        try {
+            val folderDir = File(tmpDir, "SampleClips").apply { mkdirs() }
+            val srcVideo = File(folderDir, "clip_test.mp4")
+            val payload = ByteArray(150_000)
+            SecureRandom().nextBytes(payload)
+            srcVideo.writeBytes(payload)
+
+            val otherVideo = File(folderDir, "keep_me.mp4")
+            otherVideo.writeBytes(ByteArray(4096) { 0x2A })
+
+            repo.replaceCachedVideos(
+                listOf(
+                    CachedVideoEntity(
+                        path = srcVideo.absolutePath,
+                        title = "clip_test.mp4",
+                        folderName = "SampleClips",
+                        duration = 12_000L,
+                        size = payload.size.toLong()
+                    ),
+                    CachedVideoEntity(
+                        path = otherVideo.absolutePath,
+                        title = "keep_me.mp4",
+                        folderName = "SampleClips",
+                        duration = 5_000L,
+                        size = 4096L
+                    )
+                )
+            )
+            repo.flushPendingForTests()
+            assertEquals(2, repo.getCachedVideosBlocking().size)
+
+            val kg = KeyGenerator.getInstance("AES").apply { init(256) }
+            val vaultMgr = VaultManager.createForTests(ctx, kg.generateKey())
+            val item = VideoItem().apply {
+                title = "clip_test.mp4"
+                path = srcVideo.absolutePath
+                folderName = "SampleClips"
+                duration = 12_000L
+                size = payload.size.toLong()
+            }
+            val outcome = vaultMgr.lockVideoIntoVault(item)
+            assertEquals(VaultManager.LockOutcome.Status.LOCKED_AND_REMOVED, outcome.status)
+            assertFalse("Original file must be removed after locking", srcVideo.exists())
+            assertEquals(1, vaultMgr.vaultVideos.size)
+
+            val lockedItem = vaultMgr.vaultVideos[0]
+            assertEquals("clip_test.mp4", lockedItem.title)
+            val streamReader = vaultMgr.openStreamReader(lockedItem.vaultFileName)
+            assertNotNull(streamReader)
+            assertArrayEquals(payload, VaultCipherDataSource.readAllBytesForTest(streamReader!!))
+            streamReader.close()
+
+            repo.removeCachedVideosByPaths(listOf(srcVideo.absolutePath))
+            repo.flushPendingForTests()
+            val remainingCached = repo.getCachedVideosBlocking()
+            assertEquals(1, remainingCached.size)
+            assertEquals(otherVideo.absolutePath, remainingCached[0].path)
+
+            assertTrue(vaultMgr.restoreFromVault(lockedItem))
+            assertTrue(srcVideo.exists())
+            assertArrayEquals(payload, srcVideo.readBytes())
+            assertEquals(0, vaultMgr.vaultVideos.size)
+        } finally {
+            tmpDir.deleteRecursively()
+            db.close()
+        }
+    }
+
+    @Test
+    fun selectionCheckboxAndMultilineRenameInput_renderAsDesigned() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val iv = android.widget.ImageView(ctx)
+
+        UiHelper.bindSelectionCheckbox(iv, true, true, 0xFFFF4D1A.toInt())
+        assertEquals(android.view.View.VISIBLE, iv.visibility)
+        assertNotNull(iv.drawable)
+        assertEquals(android.graphics.Color.WHITE, iv.imageTintList?.defaultColor)
+        assertTrue(iv.paddingLeft > 0)
+
+        UiHelper.bindSelectionCheckbox(iv, true, false, 0xFFFF4D1A.toInt())
+        assertEquals(android.view.View.VISIBLE, iv.visibility)
+        assertTrue(iv.drawable == null)
+        assertEquals(0, iv.paddingLeft)
+
+        val et = UiHelper.styledMultilineInput(ctx, "File name", "Very_Long_Sample_Video_Title_For_Full_Display_2026.mp4")
+        assertTrue((et.inputType and android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0)
+        assertEquals(10, et.maxLines)
+        et.append("\nignored")
+        assertFalse(et.text.toString().contains('\n'))
+
+        val themedCtx = android.view.ContextThemeWrapper(ctx, R.style.AppTheme)
+        val root = android.view.LayoutInflater.from(themedCtx).inflate(R.layout.activity_main, null)
+        val labels = listOf(
+            R.id.tvActionSelectAll to "All",
+            R.id.tvActionCopy to "Copy",
+            R.id.tvActionMove to "Move",
+            R.id.tvActionRename to "Rename",
+            R.id.tvActionVault to "Vault",
+            R.id.tvActionDelete to "Delete"
+        )
+        for ((id, text) in labels) {
+            val tv = root.findViewById<android.widget.TextView>(id)
+            assertNotNull(tv)
+            assertEquals(text, tv.text.toString())
+        }
+    }
+
+    @Test
+    fun memoryCachePreload_returnsFoldersImmediatelyOnMainThread() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val db = ZynkDatabase.createInMemory(ctx)
+        val prefs = ctx.getSharedPreferences("zynk_preload_test_prefs", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        try {
+            val repo = ZynkMediaRepository.createForTests(ctx, db, prefs)
+            repo.ensureHydratedBlocking()
+            assertNotNull(repo.getCachedVideosSnapshot())
+            assertTrue(repo.getCachedVideosSnapshot()!!.isEmpty())
+
+            repo.replaceCachedVideos(
+                listOf(
+                    CachedVideoEntity(
+                        path = "/storage/emulated/0/Movies/sample.mp4",
+                        title = "sample.mp4",
+                        folderName = "Movies",
+                        duration = 9_000L,
+                        size = 2048L
+                    )
+                )
+            )
+            val snap = repo.getCachedVideosSnapshot()
+            assertNotNull(snap)
+            assertEquals(1, snap!!.size)
+            assertEquals("Movies", snap[0].folderName)
+
+            repo.removeCachedVideosByPaths(listOf("/storage/emulated/0/Movies/sample.mp4"))
+            assertTrue(repo.getCachedVideosSnapshot()!!.isEmpty())
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun playerDoubleTapZonesAndIconSizing_matchSpec() {
+        assertEquals(-1, PlayerActivity.resolveDoubleTapZone(100f, 900f))
+        assertEquals(-1, PlayerActivity.resolveDoubleTapZone(299f, 900f))
+        assertEquals(0, PlayerActivity.resolveDoubleTapZone(300f, 900f))
+        assertEquals(0, PlayerActivity.resolveDoubleTapZone(450f, 900f))
+        assertEquals(0, PlayerActivity.resolveDoubleTapZone(600f, 900f))
+        assertEquals(1, PlayerActivity.resolveDoubleTapZone(601f, 900f))
+        assertEquals(1, PlayerActivity.resolveDoubleTapZone(899f, 900f))
+
+        val ctx = android.view.ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext(),
+            R.style.AppTheme
+        )
+        val root = android.view.LayoutInflater.from(ctx).inflate(R.layout.activity_player, null)
+        val floatAudio = root.findViewById<android.view.View>(R.id.btnFloatAudio)
+        val screenshot = root.findViewById<android.view.View>(R.id.btnScreenshot)
+        val mute = root.findViewById<android.view.View>(R.id.btnPlayerMute)
+        val rotate = root.findViewById<android.view.View>(R.id.btnPlayerRotate)
+        assertEquals(floatAudio.layoutParams.width, screenshot.layoutParams.width)
+        assertEquals(floatAudio.layoutParams.width, mute.layoutParams.width)
+        assertEquals(floatAudio.layoutParams.width, rotate.layoutParams.width)
+        assertEquals(floatAudio.paddingLeft, screenshot.paddingLeft)
+        assertEquals(floatAudio.paddingLeft, mute.paddingLeft)
+        assertEquals(floatAudio.paddingLeft, rotate.paddingLeft)
+    }
+
+    @Test
+    fun vaultNxc2_encryptsEntireMultiMegabyteFileAndRestoresExactBytes() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val tmpDir = kotlin.io.path.createTempDirectory("zynk_nxc2_full").toFile()
+        try {
+            val folderDir = File(tmpDir, "PrivateClipDir").apply { mkdirs() }
+            val srcFile = File(folderDir, "full_enc_demo.mp4")
+            val payloadSize = 1_500_000
+            val payload = ByteArray(payloadSize) { idx -> ((idx * 31 + 17) and 0xFF).toByte() }
+            srcFile.writeBytes(payload)
+
+            val kg = KeyGenerator.getInstance("AES").apply { init(256) }
+            val vaultMgr = VaultManager.createForTests(ctx, kg.generateKey())
+            val item = VideoItem().apply {
+                title = "full_enc_demo.mp4"
+                path = srcFile.absolutePath
+                folderName = "PrivateClipDir"
+                duration = 25_000L
+                size = payloadSize.toLong()
+            }
+            val outcome = vaultMgr.lockVideoIntoVault(item)
+            assertEquals(VaultManager.LockOutcome.Status.LOCKED_AND_REMOVED, outcome.status)
+            assertFalse(srcFile.exists())
+            assertNotNull(outcome.vaultFileName)
+
+            val encFile = File(File(ctx.filesDir, "vault"), outcome.vaultFileName!!)
+            assertTrue(encFile.isFile)
+            val encBytes = encFile.readBytes()
+            assertEquals('N'.code.toByte(), encBytes[0])
+            assertEquals('X'.code.toByte(), encBytes[1])
+            assertEquals('C'.code.toByte(), encBytes[2])
+            assertEquals('2'.code.toByte(), encBytes[3])
+
+            // Verify start, middle, and tail of ciphertext do NOT leak raw plaintext slices
+            val startPlain = payload.copyOfRange(0, 64)
+            val midPlain = payload.copyOfRange(750_000, 750_064)
+            val tailPlain = payload.copyOfRange(payloadSize - 64, payloadSize)
+            assertFalse(containsSlice(encBytes, startPlain))
+            assertFalse(containsSlice(encBytes, midPlain))
+            assertFalse(containsSlice(encBytes, tailPlain))
+
+            val reader = vaultMgr.openStreamReader(outcome.vaultFileName)
+            assertNotNull(reader)
+            assertEquals(payloadSize.toLong(), reader!!.length())
+            val seekSlice = ByteArray(4096)
+            val readMid = reader.readAt(1_048_570L, seekSlice, 0, seekSlice.size)
+            assertEquals(4096, readMid)
+            assertArrayEquals(payload.copyOfRange(1_048_570, 1_048_570 + 4096), seekSlice)
+            assertArrayEquals(payload, VaultCipherDataSource.readAllBytesForTest(reader))
+            reader.close()
+
+            val lockedItem = vaultMgr.vaultVideos.first { it.vaultFileName == outcome.vaultFileName }
+            val restoreRes = vaultMgr.restoreFromVaultDetailed(lockedItem)
+            assertTrue(restoreRes.success)
+            assertFalse(restoreRes.relocated)
+            assertTrue(srcFile.exists())
+            assertArrayEquals(payload, srcFile.readBytes())
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun vaultPin_enforces10AttemptLockoutAndRecoverySecretReset() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("nexa_vault_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        val kg = KeyGenerator.getInstance("AES").apply { init(256) }
+        val vaultMgr = VaultManager.createForTests(ctx, kg.generateKey())
+
+        assertEquals(10, VaultManager.MAX_PIN_ATTEMPTS)
+        vaultMgr.setPin("2468")
+        vaultMgr.setRecoverySecret("alpha-99")
+        assertTrue(vaultMgr.hasRecoverySecret())
+
+        for (attempt in 1..9) {
+            val res = vaultMgr.checkPinWithLockout("0000")
+            assertFalse(res.success)
+            assertFalse("Attempt $attempt must not lock yet", res.lockedOut)
+            assertEquals(10 - attempt, res.remainingAttempts)
+        }
+        val tenth = vaultMgr.checkPinWithLockout("0000")
+        assertFalse(tenth.success)
+        assertTrue("10th failed attempt must trigger lockout", tenth.lockedOut)
+        assertTrue(tenth.lockoutRemainingMs > 0L)
+        assertTrue(vaultMgr.lockoutRemainingMs > 0L)
+
+        // Even the real PIN is blocked during cooldown
+        val blockedCorrect = vaultMgr.checkPinWithLockout("2468")
+        assertFalse(blockedCorrect.success)
+        assertTrue(blockedCorrect.lockedOut)
+
+        // Recovery password/PIN resets PIN and clears lockout
+        assertFalse(vaultMgr.verifyRecoverySecret("wrong-secret"))
+        assertTrue(vaultMgr.verifyRecoverySecret("alpha-99"))
+        vaultMgr.setPin("1357")
+        assertEquals(0, vaultMgr.failedPinAttempts)
+        assertEquals(0L, vaultMgr.lockoutRemainingMs)
+        assertTrue(vaultMgr.checkPinWithLockout("1357").success)
+    }
+
+    @Test
+    fun prefsResetAll_preservesUserCollectionsAndFavoritesChipIsSecondLast() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("nexa_cfg", Context.MODE_PRIVATE).edit().clear().commit()
+        val pm = PrefsManager(ctx)
+
+        // 1. Per-scope sort & view state
+        pm.setSort("F:/Movies/Action", 2, false)
+        pm.setSort("C:3", 4, true)
+        assertEquals(2, pm.getSortMode("F:/Movies/Action"))
+        assertFalse(pm.isSortAsc("F:/Movies/Action"))
+        assertEquals(4, pm.getSortMode("C:3"))
+        assertTrue(pm.isSortAsc("C:3"))
+
+        // 2. Populate user collections & settings
+        val favPath = "/storage/emulated/0/Movies/old_fav.mp4"
+        pm.toggleFavorite(favPath)
+        val plItem = VideoItem().apply {
+            path = favPath
+            title = "old_fav.mp4"
+        }
+        pm.addToPlaylist("Chill", arrayListOf(plItem))
+        pm.addSafFolder("content://com.android.externalstorage/tree/primary%3AClips", "Clips")
+        pm.excludeFolder("SecretTmp")
+        pm.savePosition(favPath, 33_000L)
+        pm.addBookmark(favPath, 12_000L, "Intro")
+
+        pm.setDecoderMode(3)
+        pm.setGridView(true)
+        pm.setDefaultSpeed(1.5f)
+        pm.setDarkMode(false)
+
+        // 3. Reset Settings only -> settings revert, user data remains intact
+        pm.resetAll()
+        assertEquals(0, pm.decoderMode)
+        assertFalse(pm.isGridView)
+        assertEquals(1.0f, pm.defaultSpeed, 0.001f)
+        assertTrue(pm.isDarkMode)
+
+        assertTrue(pm.isFavorite(favPath))
+        assertEquals(listOf(favPath), pm.getPlaylistPaths("Chill"))
+        assertEquals(1, pm.safFolders.size)
+        assertTrue(pm.isFolderExcluded("SecretTmp"))
+        assertEquals(33_000L, pm.getPosition(favPath))
+        assertEquals(1, pm.getBookmarks(favPath).size)
+
+        // 4. Rename/move path migration preserves favorites, playlists, position, and bookmarks
+        val newPath = "/storage/emulated/0/Movies/renamed_fav.mp4"
+        FileManagerHelper.migrateVideoPrefsPath(pm, favPath, newPath)
+        assertFalse(pm.isFavorite(favPath))
+        assertTrue(pm.isFavorite(newPath))
+        assertEquals(listOf(newPath), pm.getPlaylistPaths("Chill"))
+        assertEquals(33_000L, pm.getPosition(newPath))
+        assertEquals(1, pm.getBookmarks(newPath).size)
+
+        // 5. Verify Favorites pill is second-last in activity_main.xml (right before chipContinue)
+        val themedCtx = android.view.ContextThemeWrapper(ctx, R.style.AppTheme)
+        val root = android.view.LayoutInflater.from(themedCtx).inflate(R.layout.activity_main, null)
+        val chipFavorites = root.findViewById<android.view.View>(R.id.chipFavorites)
+        assertNotNull(chipFavorites)
+        val strip = chipFavorites.parent as android.view.ViewGroup
+        val childCount = strip.childCount
+        assertTrue(childCount >= 6)
+        assertEquals(R.id.chipFavorites, strip.getChildAt(childCount - 2).id)
+        assertEquals(R.id.chipContinue, strip.getChildAt(childCount - 1).id)
+    }
+
+    private fun containsSlice(haystack: ByteArray, needle: ByteArray): Boolean {
+        if (needle.isEmpty() || haystack.size < needle.size) return false
+        outer@ for (i in 0..(haystack.size - needle.size)) {
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) continue@outer
+            }
+            return true
+        }
+        return false
     }
 }
+
+

@@ -27,6 +27,9 @@ interface CachedVideoDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun upsertAllBlocking(items: List<CachedVideoEntity>)
 
+    @Query("DELETE FROM cached_videos WHERE path IN (:paths)")
+    fun deleteByPathsBlocking(paths: List<String>)
+
     @Query("DELETE FROM cached_videos")
     fun clearBlocking()
 
@@ -68,6 +71,9 @@ interface PlaybackStateDao {
     @Query("SELECT path FROM video_playback_state WHERE completed = 1")
     fun getCompletedPathsBlocking(): List<String>
 
+    @Query("DELETE FROM video_playback_state WHERE path = :path")
+    fun deleteByPathBlocking(path: String)
+
     @Query("DELETE FROM video_playback_state")
     fun clearBlocking()
 }
@@ -82,6 +88,12 @@ interface BookmarkDao {
 
     @Query("SELECT * FROM video_bookmarks WHERE videoPath = :videoPath ORDER BY createdAt ASC, id ASC")
     fun getByPathBlocking(videoPath: String): List<BookmarkEntity>
+
+    @Query("SELECT * FROM video_bookmarks ORDER BY createdAt ASC, id ASC")
+    fun getAllBlocking(): List<BookmarkEntity>
+
+    @Query("UPDATE video_bookmarks SET videoPath = :newPath WHERE videoPath = :oldPath")
+    fun migratePathBlocking(oldPath: String, newPath: String)
 
     @Insert
     fun insertBlocking(entity: BookmarkEntity): Long
@@ -115,6 +127,9 @@ interface HistoryDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun upsertAllBlocking(entries: List<HistoryEntryEntity>)
+
+    @Query("UPDATE playback_history SET path = :newPath WHERE path = :oldPath")
+    fun migratePathBlocking(oldPath: String, newPath: String)
 
     @Query("DELETE FROM playback_history WHERE path NOT IN (SELECT path FROM playback_history ORDER BY playedAt DESC LIMIT 60)")
     fun trimTo60Blocking()

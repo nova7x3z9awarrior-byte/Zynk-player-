@@ -230,12 +230,29 @@ public final class MediaLibraryScanner {
             String pathOrUri,
             boolean isSaf) {
         scanned.add(item);
-        FolderItem fi = folderMap.get(item.folderName);
+        String folderName = (item.folderName != null && !item.folderName.isEmpty()) ? item.folderName : "Storage";
+        String resolvedPathOrUri = pathOrUri;
+        if (!isSaf && (resolvedPathOrUri == null || resolvedPathOrUri.isEmpty())
+                && item.path != null && !item.path.startsWith("content://")) {
+            File parent = new File(item.path).getParentFile();
+            if (parent != null) {
+                resolvedPathOrUri = parent.getAbsolutePath();
+            }
+        }
+        String mapKey;
+        if (isSaf) {
+            mapKey = "SAF:" + (resolvedPathOrUri != null ? resolvedPathOrUri : "") + "::" + folderName;
+        } else if (resolvedPathOrUri != null && !resolvedPathOrUri.isEmpty()) {
+            mapKey = "DIR:" + resolvedPathOrUri;
+        } else {
+            mapKey = "NAME:" + folderName;
+        }
+        FolderItem fi = folderMap.get(mapKey);
         if (fi == null) {
-            fi = new FolderItem(item.folderName);
-            fi.pathOrUri = pathOrUri;
+            fi = new FolderItem(folderName);
+            fi.pathOrUri = resolvedPathOrUri;
             fi.isSafFolder = isSaf;
-            folderMap.put(item.folderName, fi);
+            folderMap.put(mapKey, fi);
         }
         fi.videos.add(item);
     }
@@ -427,41 +444,59 @@ public final class MediaLibraryScanner {
         } catch (Exception ignored) {}
     }
 
-    public static ScanResult loadCacheFromDisk(Context ctx) {
+    public static ScanResult loadCacheFromMemory(Context ctx) {
         if (ctx == null) return null;
         try {
             java.util.List<com.nexaplay.video.data.CachedVideoEntity> cached =
-                    com.nexaplay.video.data.ZynkMediaRepository.getInstance(ctx).getCachedVideosBlocking();
-            if (cached == null || cached.isEmpty()) return null;
-
-            LinkedHashMap<String, FolderItem> map = new LinkedHashMap<>();
-            ArrayList<VideoItem> list = new ArrayList<>(cached.size());
-            boolean needsRefresh = false;
-            for (com.nexaplay.video.data.CachedVideoEntity e : cached) {
-                if (e.isAudioOnly() || e.getPath().isEmpty()) {
-                    needsRefresh = true;
-                    continue;
-                }
-                VideoItem v = new VideoItem();
-                v.id = e.getMediaId();
-                v.title = e.getTitle();
-                v.path = e.getPath();
-                v.folderName = e.getFolderName();
-                v.duration = e.getDuration();
-                v.size = e.getSize();
-                v.dateAdded = e.getDateAdded();
-                v.dateModified = e.getDateModified() > 0L ? e.getDateModified() : e.getDateAdded();
-                v.width = e.getWidth();
-                v.height = e.getHeight();
-                v.mimeType = e.getMimeType();
-                v.isAudioOnly = false;
-                v.hasSrt = e.getHasSrt();
-                v.safTreeUri = e.getSafTreeUri();
-                addToFolderMap(list, map, v, v.safTreeUri, v.safTreeUri != null);
-            }
-            return new ScanResult(list, new ArrayList<>(map.values()), needsRefresh);
+                    com.nexaplay.video.data.ZynkMediaRepository.getInstance(ctx).getCachedVideosSnapshot();
+            return buildScanResultFromEntities(cached);
         } catch (Exception ignored) {
             return null;
         }
+    }
+
+    public static ScanResult loadCacheFromDisk(Context ctx) {
+        if (ctx == null) return null;
+        try {
+            com.nexaplay.video.data.ZynkMediaRepository repo = com.nexaplay.video.data.ZynkMediaRepository.getInstance(ctx);
+            java.util.List<com.nexaplay.video.data.CachedVideoEntity> cached = repo.getCachedVideosSnapshot();
+            if (cached == null) {
+                cached = repo.getCachedVideosBlocking();
+            }
+            return buildScanResultFromEntities(cached);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static ScanResult buildScanResultFromEntities(java.util.List<com.nexaplay.video.data.CachedVideoEntity> cached) {
+        if (cached == null || cached.isEmpty()) return null;
+        LinkedHashMap<String, FolderItem> map = new LinkedHashMap<>();
+        ArrayList<VideoItem> list = new ArrayList<>(cached.size());
+        boolean needsRefresh = false;
+        for (com.nexaplay.video.data.CachedVideoEntity e : cached) {
+            if (e.isAudioOnly() || e.getPath().isEmpty()) {
+                needsRefresh = true;
+                continue;
+            }
+            VideoItem v = new VideoItem();
+            v.id = e.getMediaId();
+            v.title = e.getTitle();
+            v.path = e.getPath();
+            v.folderName = e.getFolderName();
+            v.duration = e.getDuration();
+            v.size = e.getSize();
+            v.dateAdded = e.getDateAdded();
+            v.dateModified = e.getDateModified() > 0L ? e.getDateModified() : e.getDateAdded();
+            v.width = e.getWidth();
+            v.height = e.getHeight();
+            v.mimeType = e.getMimeType();
+            v.isAudioOnly = false;
+            v.hasSrt = e.getHasSrt();
+            v.safTreeUri = e.getSafTreeUri();
+            addToFolderMap(list, map, v, v.safTreeUri, v.safTreeUri != null);
+        }
+        if (list.isEmpty()) return null;
+        return new ScanResult(list, new ArrayList<>(map.values()), needsRefresh);
     }
 }

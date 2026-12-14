@@ -56,27 +56,39 @@ public class PrefsManager {
     public float getVerticalSensitivity() { return p.getFloat("v_sens", 1.0f); }
     public float getPinchSensitivity() { return p.getFloat("pinch_sens", 1.6f); }
     public static String sortScopeKey(FolderItem openFolder, int category) {
-        if (openFolder != null && openFolder.name != null) return "F:" + openFolder.name;
+        if (openFolder != null) return "F:" + openFolder.uniqueKey();
         if (category > 0) return "C:" + category;
         return "__HOME__";
+    }
+    private static String normalizeSortScope(String scopeKey) {
+        return (scopeKey == null || scopeKey.isEmpty()) ? "__HOME__" : scopeKey;
     }
     public int getSortMode() { return getSortMode("__HOME__"); }
     public boolean isSortAsc() { return isSortAsc("__HOME__"); }
     public void setSort(int m, boolean asc) { setSort("__HOME__", m, asc); }
     public int getSortMode(String scopeKey) {
+        String key = "sort_m_" + normalizeSortScope(scopeKey);
+        if (p.contains(key)) {
+            return p.getInt(key, 0);
+        }
         if (p.contains("sort_m_global")) {
             return p.getInt("sort_m_global", 0);
         }
         return p.getInt("sort_m___HOME__", 0);
     }
     public boolean isSortAsc(String scopeKey) {
+        String key = "sort_a_" + normalizeSortScope(scopeKey);
+        if (p.contains(key)) {
+            return p.getBoolean(key, true);
+        }
         if (p.contains("sort_a_global")) {
             return p.getBoolean("sort_a_global", true);
         }
         return p.getBoolean("sort_a___HOME__", true);
     }
     public void setSort(String scopeKey, int m, boolean asc) {
-        p.edit().putInt("sort_m_global", m).putBoolean("sort_a_global", asc).apply();
+        String norm = normalizeSortScope(scopeKey);
+        p.edit().putInt("sort_m_" + norm, m).putBoolean("sort_a_" + norm, asc).apply();
     }
     public float getDefaultSpeed() { return p.getFloat("def_speed", 1.0f); }
     public void setDefaultSpeed(float s) { p.edit().putFloat("def_speed", s).apply(); }
@@ -119,8 +131,8 @@ public class PrefsManager {
     public boolean isGestureVol() { return p.getBoolean("g_vol", true); }
     public boolean isGesturePinch() { return p.getBoolean("g_pinch", true); }
     public boolean isGestureLongPress() { return p.getBoolean("g_long", true); }
-    public boolean isGridView() { return false; }
-    public void setGridView(boolean g) { p.edit().putBoolean("grid_view", false).apply(); }
+    public boolean isGridView() { return p.getBoolean("grid_view", false); }
+    public void setGridView(boolean g) { p.edit().putBoolean("grid_view", g).apply(); }
     public boolean isShowHidden() { return p.getBoolean("show_hidden", false); }
     public void setShowHidden(boolean v) { p.edit().putBoolean("show_hidden", v).apply(); }
     public boolean isShowExt() { return p.getBoolean("show_ext", true); }
@@ -775,9 +787,98 @@ public class PrefsManager {
         return savedMs > 5000L ? Math.max(0L, savedMs - 5000L) : savedMs;
     }
 
+    public void migrateVideoMetadata(String oldPath, String newPath) {
+        if (oldPath == null || newPath == null || oldPath.equals(newPath)) return;
+        repo.migrateVideoPath(oldPath, newPath);
+        try {
+            // Migrate playlists JSON
+            String rawPl = p.getString("playlists", "{}");
+            JSONObject plObj = new JSONObject(rawPl);
+            boolean plChanged = false;
+            Iterator<String> keys = plObj.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                JSONArray arr = plObj.optJSONArray(k);
+                if (arr == null) continue;
+                boolean arrChanged = false;
+                for (int i = 0; i < arr.length(); i++) {
+                    if (oldPath.equals(arr.optString(i))) {
+                        arr.put(i, newPath);
+                        arrChanged = true;
+                    }
+                }
+                if (arrChanged) plChanged = true;
+            }
+            SharedPreferences.Editor ed = p.edit();
+            if (plChanged) ed.putString("playlists", plObj.toString());
+
+            // Migrate folder_last_video JSON
+            String rawFlv = p.getString("folder_last_video", "{}");
+            JSONObject flvObj = new JSONObject(rawFlv);
+            boolean flvChanged = false;
+            Iterator<String> flvKeys = flvObj.keys();
+            while (flvKeys.hasNext()) {
+                String fk = flvKeys.next();
+                if (oldPath.equals(flvObj.optString(fk))) {
+                    flvObj.put(fk, newPath);
+                    flvChanged = true;
+                }
+            }
+            if (flvChanged) ed.putString("folder_last_video", flvObj.toString());
+
+            Set<String> favs = p.getStringSet("favs", null);
+            if (favs != null && favs.contains(oldPath)) {
+                HashSet<String> nextFavs = new HashSet<>(favs);
+                nextFavs.remove(oldPath);
+                nextFavs.add(newPath);
+                ed.putStringSet("favs", nextFavs);
+            }
+            Set<String> watched = p.getStringSet("watched", null);
+            if (watched != null && watched.contains(oldPath)) {
+                HashSet<String> nextW = new HashSet<>(watched);
+                nextW.remove(oldPath);
+                nextW.add(newPath);
+                ed.putStringSet("watched", nextW);
+            }
+            Set<String> completed = p.getStringSet("completed_paths", null);
+            if (completed != null && completed.contains(oldPath)) {
+                HashSet<String> nextC = new HashSet<>(completed);
+                nextC.remove(oldPath);
+                nextC.add(newPath);
+                ed.putStringSet("completed_paths", nextC);
+            }
+            ed.apply();
+        } catch (Exception ignored) {}
+    }
+
     public String getLastCrash() { return p.getString("last_crash", "No crashes recorded"); }
+
     public void resetAll() {
-        p.edit().clear().apply();
-        repo.clearPlaybackData();
+        // Reset only Settings preferences back to defaults; preserve Favorites, Playlists,
+        // Playback History, Bookmarks, SAF folders, Hidden folders, and Private Vault.
+        SharedPreferences.Editor ed = p.edit();
+        String[] settingsKeys = {
+                "bg_audio", "auto_next", "seek_sec", "resume_behavior_v2", "resume_play",
+                "def_speed", "pitch_preserve", "theme_dark_v3", "theme_mode", "accent_idx_v2",
+                "orient_mode", "show_resume_fab", "show_video_badges", "show_rem_time",
+                "show_player_clock", "sub_auto", "pref_sub_lang", "sub_font", "sub_size",
+                "sub_color", "sub_bg_opacity", "sub_outline", "sub_shadow", "sub_bold",
+                "sub_enc", "sub_margin", "sub_hud_lift_gap", "sub_pos_x_norm", "sub_pos_y_norm",
+                "decoder_mode", "auto_hw_sw_fallback", "audio_output_mode", "startup_fade_in_v2",
+                "startup_fade_ms", "max_vol_limit_v3", "default_vol_boost_v2", "pref_audio_lang",
+                "pause_on_noisy", "audio_focus", "mono_audio", "sleep_action", "swipe_span_sec",
+                "autohide_ms", "vol_side", "bright_side", "v_sens", "pinch_sens",
+                "long_press_speed", "g_tap", "g_dbl", "g_seek", "g_bright", "g_vol",
+                "g_pinch", "g_long", "kid_lock_def", "short_clip_sec", "long_clip_min",
+                "show_hidden", "show_ext", "app_lock_enabled", "vault_bio_enabled",
+                "sw_audio_decoder", "quick_tools_cfg_v3", "player_ui_scale_v1",
+                "vf_bright", "vf_contrast", "vf_sat", "vf_hue", "vf_gamma", "vf_deinterlace",
+                "eq_preset_idx", "eq_preamp", "eq_custom_bands", "eq_saved_presets",
+                "grid_view", "grid_cols"
+        };
+        for (String key : settingsKeys) {
+            ed.remove(key);
+        }
+        ed.apply();
     }
 }

@@ -323,39 +323,42 @@
 
                     <ImageView
                         android:id="@+id/btnScreenshot"
-                        android:layout_width="36dp"
-                        android:layout_height="36dp"
+                        android:layout_width="34dp"
+                        android:layout_height="34dp"
                         android:background="@drawable/bg_player_btn_press"
                         android:clickable="true"
                         android:contentDescription="@string/cd_screenshot"
                         android:focusable="true"
-                        android:padding="8dp"
+                        android:padding="7dp"
+                        android:scaleType="fitCenter"
                         android:src="@drawable/ic_camera_outline"
                         android:tint="#F8F8F8" />
 
                     <ImageView
                         android:id="@+id/btnPlayerMute"
-                        android:layout_width="36dp"
-                        android:layout_height="36dp"
-                        android:layout_marginStart="10dp"
+                        android:layout_width="34dp"
+                        android:layout_height="34dp"
+                        android:layout_marginStart="8dp"
                         android:background="@drawable/bg_player_btn_press"
                         android:clickable="true"
                         android:contentDescription="@string/cd_mute"
                         android:focusable="true"
-                        android:padding="8dp"
+                        android:padding="7dp"
+                        android:scaleType="fitCenter"
                         android:src="@drawable/ic_volume"
                         android:tint="#F8F8F8" />
 
                     <ImageView
                         android:id="@+id/btnPlayerRotate"
-                        android:layout_width="36dp"
-                        android:layout_height="36dp"
-                        android:layout_marginStart="10dp"
+                        android:layout_width="34dp"
+                        android:layout_height="34dp"
+                        android:layout_marginStart="8dp"
                         android:background="@drawable/bg_player_btn_press"
                         android:clickable="true"
                         android:contentDescription="@string/cd_rotate"
                         android:focusable="true"
-                        android:padding="8dp"
+                        android:padding="7dp"
+                        android:scaleType="fitCenter"
                         android:src="@drawable/ic_rotate_tilt"
                         android:tint="#F8F8F8" />
                 </LinearLayout>
@@ -647,7 +650,7 @@
         android:layout_height="30dp"
         android:layout_alignParentTop="true"
         android:layout_centerHorizontal="true"
-        android:layout_marginTop="96dp"
+        android:layout_marginTop="40dp"
         android:background="@drawable/bg_top_hud_pill"
         android:elevation="6dp"
         android:gravity="center"

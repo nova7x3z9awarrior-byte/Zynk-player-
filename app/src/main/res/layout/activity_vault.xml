@@ -242,12 +242,25 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
+            <TextView
+                android:id="@+id/tvPinStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:fontFamily="@font/inter"
+                android:gravity="center"
+                android:text=""
+                android:textColor="#EF4444"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
             <!-- Clickable Fingerprint Button directly below PIN slots -->
             <ImageView
                 android:id="@+id/btnBiometricPin"
                 android:layout_width="52dp"
                 android:layout_height="52dp"
-                android:layout_marginTop="26dp"
+                android:layout_marginTop="20dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="Unlock with fingerprint"
                 android:padding="10dp"
@@ -264,7 +277,7 @@
                 android:fontFamily="@font/inter"
                 android:paddingHorizontal="12dp"
                 android:paddingVertical="8dp"
-                android:text="Forgot PIN? Use Fingerprint"
+                android:text="Forgot PIN? Use Recovery"
                 android:textColor="#FF4D1A"
                 android:textSize="13sp"
                 android:textStyle="bold"
@@ -411,8 +424,9 @@
             android:layout_alignParentBottom="true"
             android:layout_margin="16dp"
             android:background="@drawable/bg_btn_blue"
+            android:elevation="6dp"
             android:fontFamily="@font/inter"
-            android:text="Encrypt Selected (0)"
+            android:text="Move to Vault"
             android:textAllCaps="false"
             android:textColor="#FFFFFF"
             android:textStyle="bold"

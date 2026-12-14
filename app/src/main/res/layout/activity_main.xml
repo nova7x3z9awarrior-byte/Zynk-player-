@@ -370,7 +370,37 @@
                                 android:textSize="13sp" />
                         </LinearLayout>
 
-                        <!-- 5. Continue to Play -->
+                        <!-- 5. Favorites (Second-Last) -->
+                        <LinearLayout
+                            android:id="@+id/chipFavorites"
+                            android:layout_width="wrap_content"
+                            android:layout_height="38dp"
+                            android:layout_marginEnd="10dp"
+                            android:background="@drawable/bg_chip_pill"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:paddingHorizontal="14dp">
+
+                            <ImageView
+                                android:id="@+id/ivChipFavorites"
+                                android:layout_width="16dp"
+                                android:layout_height="16dp"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_fav"
+                                app:tint="@color/nexa_text_primary" />
+
+                            <TextView
+                                android:id="@+id/tvChipFavorites"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:fontFamily="@font/inter"
+                                android:text="Favorites"
+                                android:textColor="@color/nexa_text_primary"
+                                android:textSize="13sp" />
+                        </LinearLayout>
+
+                        <!-- 6. Continue to Play -->
                         <LinearLayout
                             android:id="@+id/chipContinue"
                             android:layout_width="wrap_content"
@@ -904,76 +934,233 @@
 
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="54dp"
+                android:layout_height="wrap_content"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingHorizontal="4dp">
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="8dp">
 
-                <ImageView
+                <LinearLayout
                     android:id="@+id/btnActionSelectAll"
                     android:layout_width="0dp"
-                    android:layout_height="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="2dp"
                     android:layout_weight="1"
-                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:background="@drawable/bg_sel_action_ripple"
+                    android:clickable="true"
                     android:contentDescription="Select all"
-                    android:padding="15dp"
-                    android:src="@drawable/ic_select_all_check"
-                    app:tint="@color/nexa_text_primary" />
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:minHeight="48dp"
+                    android:orientation="vertical"
+                    android:paddingVertical="6dp">
 
-                <ImageView
+                    <ImageView
+                        android:id="@+id/ivActionSelectAll"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:contentDescription="@null"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_sel_all"
+                        app:tint="@color/nexa_text_primary" />
+
+                    <TextView
+                        android:id="@+id/tvActionSelectAll"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:fontFamily="@font/inter"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="All"
+                        android:textColor="@color/nexa_text_secondary"
+                        android:textSize="10.5sp" />
+                </LinearLayout>
+
+                <LinearLayout
                     android:id="@+id/btnActionCopy"
                     android:layout_width="0dp"
-                    android:layout_height="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="2dp"
                     android:layout_weight="1"
-                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:background="@drawable/bg_sel_action_ripple"
+                    android:clickable="true"
                     android:contentDescription="Copy selected"
-                    android:padding="15dp"
-                    android:src="@drawable/ic_copy"
-                    app:tint="@color/nexa_text_primary" />
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:minHeight="48dp"
+                    android:orientation="vertical"
+                    android:paddingVertical="6dp">
 
-                <ImageView
+                    <ImageView
+                        android:id="@+id/ivActionCopy"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:contentDescription="@null"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_sel_copy"
+                        app:tint="@color/nexa_text_primary" />
+
+                    <TextView
+                        android:id="@+id/tvActionCopy"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:fontFamily="@font/inter"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="Copy"
+                        android:textColor="@color/nexa_text_secondary"
+                        android:textSize="10.5sp" />
+                </LinearLayout>
+
+                <LinearLayout
                     android:id="@+id/btnActionMove"
                     android:layout_width="0dp"
-                    android:layout_height="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="2dp"
                     android:layout_weight="1"
-                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:background="@drawable/bg_sel_action_ripple"
+                    android:clickable="true"
                     android:contentDescription="Move selected"
-                    android:padding="15dp"
-                    android:src="@drawable/ic_move_arrows"
-                    app:tint="@color/nexa_text_primary" />
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:minHeight="48dp"
+                    android:orientation="vertical"
+                    android:paddingVertical="6dp">
 
-                <ImageView
+                    <ImageView
+                        android:id="@+id/ivActionMove"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:contentDescription="@null"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_sel_move"
+                        app:tint="@color/nexa_text_primary" />
+
+                    <TextView
+                        android:id="@+id/tvActionMove"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:fontFamily="@font/inter"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="Move"
+                        android:textColor="@color/nexa_text_secondary"
+                        android:textSize="10.5sp" />
+                </LinearLayout>
+
+                <LinearLayout
                     android:id="@+id/btnActionRename"
                     android:layout_width="0dp"
-                    android:layout_height="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="2dp"
                     android:layout_weight="1"
-                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:background="@drawable/bg_sel_action_ripple"
+                    android:clickable="true"
                     android:contentDescription="Rename selected"
-                    android:padding="15dp"
-                    android:src="@drawable/ic_rename"
-                    app:tint="@color/nexa_text_primary" />
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:minHeight="48dp"
+                    android:orientation="vertical"
+                    android:paddingVertical="6dp">
 
-                <ImageView
+                    <ImageView
+                        android:id="@+id/ivActionRename"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:contentDescription="@null"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_sel_rename"
+                        app:tint="@color/nexa_text_primary" />
+
+                    <TextView
+                        android:id="@+id/tvActionRename"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:fontFamily="@font/inter"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="Rename"
+                        android:textColor="@color/nexa_text_secondary"
+                        android:textSize="10.5sp" />
+                </LinearLayout>
+
+                <LinearLayout
                     android:id="@+id/btnActionVault"
                     android:layout_width="0dp"
-                    android:layout_height="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="2dp"
                     android:layout_weight="1"
-                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:background="@drawable/bg_sel_action_ripple"
+                    android:clickable="true"
                     android:contentDescription="Move to Private Vault"
-                    android:padding="15dp"
-                    android:src="@drawable/ic_lock_padlock"
-                    app:tint="@color/nexa_text_primary" />
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:minHeight="48dp"
+                    android:orientation="vertical"
+                    android:paddingVertical="6dp">
 
-                <ImageView
+                    <ImageView
+                        android:id="@+id/ivActionVault"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:contentDescription="@null"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_sel_vault"
+                        app:tint="@color/nexa_text_primary" />
+
+                    <TextView
+                        android:id="@+id/tvActionVault"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:fontFamily="@font/inter"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="Vault"
+                        android:textColor="@color/nexa_text_secondary"
+                        android:textSize="10.5sp" />
+                </LinearLayout>
+
+                <LinearLayout
                     android:id="@+id/btnActionDelete"
                     android:layout_width="0dp"
-                    android:layout_height="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="2dp"
                     android:layout_weight="1"
-                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:background="@drawable/bg_sel_action_ripple"
+                    android:clickable="true"
                     android:contentDescription="Delete selected"
-                    android:padding="15dp"
-                    android:src="@drawable/ic_delete"
-                    app:tint="@color/nexa_text_primary" />
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:minHeight="48dp"
+                    android:orientation="vertical"
+                    android:paddingVertical="6dp">
+
+                    <ImageView
+                        android:id="@+id/ivActionDelete"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:contentDescription="@null"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_sel_delete"
+                        app:tint="@color/nexa_text_primary" />
+
+                    <TextView
+                        android:id="@+id/tvActionDelete"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:fontFamily="@font/inter"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="Delete"
+                        android:textColor="@color/nexa_text_secondary"
+                        android:textSize="10.5sp" />
+                </LinearLayout>
             </LinearLayout>
         </LinearLayout>
 

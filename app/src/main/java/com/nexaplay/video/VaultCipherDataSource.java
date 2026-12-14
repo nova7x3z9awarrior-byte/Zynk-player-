@@ -180,17 +180,23 @@ public final class VaultCipherDataSource extends BaseDataSource {
     }
 
     static final class CtrStreamReader implements StreamReader {
-        private static final long DATA_OFFSET = 20L; // 4-byte "NXC1" + 16-byte IV
+        private static final long DEFAULT_DATA_OFFSET = 20L; // 4-byte "NXC1" + 16-byte IV
         private final SecretKey key;
         private final byte[] baseIv;
+        private final long dataOffset;
         private final RandomAccessFile raf;
         private final long logicalLength;
 
         CtrStreamReader(File file, SecretKey key, byte[] baseIv) throws IOException {
+            this(file, key, baseIv, DEFAULT_DATA_OFFSET);
+        }
+
+        CtrStreamReader(File file, SecretKey key, byte[] baseIv, long dataOffset) throws IOException {
             this.key = key;
             this.baseIv = Arrays.copyOf(baseIv, 16);
+            this.dataOffset = Math.max(0L, dataOffset);
             this.raf = new RandomAccessFile(file, "r");
-            this.logicalLength = Math.max(0L, file.length() - DATA_OFFSET);
+            this.logicalLength = Math.max(0L, file.length() - this.dataOffset);
         }
 
         @Override
@@ -205,7 +211,7 @@ public final class VaultCipherDataSource extends BaseDataSource {
             long blockIndex = position / 16L;
             int blockOffset = (int) (position % 16L);
 
-            long alignedFileOffset = DATA_OFFSET + (blockIndex * 16L);
+            long alignedFileOffset = dataOffset + (blockIndex * 16L);
             int alignedReadLen = blockOffset + want;
             byte[] raw = new byte[alignedReadLen];
             raf.seek(alignedFileOffset);

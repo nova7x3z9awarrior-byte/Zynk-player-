@@ -59,8 +59,14 @@ public class SettingsActivity extends AppCompatActivity {
             registerForActivityResult(new ActivityResultContracts.OpenDocumentTree(), uri -> {
                 if (uri == null) return;
                 try {
-                    getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                } catch (Exception ignored) {}
+                    getContentResolver().takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                } catch (Exception ignored) {
+                    try {
+                        getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    } catch (Exception ignored2) {}
+                }
                 String name = resolveTreeDisplayName(uri);
                 prefs.addSafFolder(uri.toString(), name);
                 MainActivity.markLibraryDirty();
@@ -99,7 +105,7 @@ public class SettingsActivity extends AppCompatActivity {
         btnSettingsBack.setOnClickListener(v -> finish());
         btnResetSettings.setOnClickListener(v -> UiHelper.showDialog(UiHelper.dialogBuilder(this)
                 .setTitle("Reset Settings")
-                .setMessage("Restore all preferences to defaults?")
+                .setMessage("Restore all Settings preferences to defaults? Favorites, playlists, history, and Private Vault will remain intact.")
                 .setPositiveButton("Reset", (d, w) -> {
                     prefs.resetAll();
                     MainActivity.markLibraryDirty();

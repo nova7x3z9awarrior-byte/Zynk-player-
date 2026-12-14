@@ -11,4 +11,12 @@ public class FolderItem {
     public FolderItem(String name) {
         this.name = name;
     }
+
+    public String uniqueKey() {
+        if (isSafFolder) {
+            return (pathOrUri != null ? pathOrUri : "") + "::" + (name != null ? name : "");
+        }
+        if (pathOrUri != null && !pathOrUri.isEmpty()) return pathOrUri;
+        return name != null ? name : "";
+    }
 }

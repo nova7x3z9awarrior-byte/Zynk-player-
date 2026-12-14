@@ -56,7 +56,7 @@ class FolderAdapter extends RecyclerView.Adapter<FolderAdapter.VH> {
         final int accentColor;
 
         FolderSnapshot(FolderItem f, boolean excluded, boolean selected, boolean selectionMode, boolean darkMode, int accentColor) {
-            this.key = f.name != null ? f.name : "";
+            this.key = f.uniqueKey();
             this.videoCount = f.videos != null ? f.videos.size() : 0;
             long maxTs = 0L;
             long sumBytes = 0L;
@@ -98,20 +98,30 @@ class FolderAdapter extends RecyclerView.Adapter<FolderAdapter.VH> {
     private final HashSet<String> selectedFolderNames;
     private final PrefsManager prefs;
     private final boolean isGrid;
+    private final boolean showMore;
     private final OnFolderClick listener;
     private Set<String> watchedSet;
     private int accentColor;
     private boolean darkMode;
 
     FolderAdapter(ArrayList<FolderItem> items, PrefsManager prefs, boolean isGrid, OnFolderClick l) {
-        this(items, null, prefs, isGrid, l);
+        this(items, null, prefs, isGrid, true, l);
+    }
+
+    FolderAdapter(ArrayList<FolderItem> items, PrefsManager prefs, boolean isGrid, boolean showMore, OnFolderClick l) {
+        this(items, null, prefs, isGrid, showMore, l);
     }
 
     FolderAdapter(ArrayList<FolderItem> items, HashSet<String> selectedFolderNames, PrefsManager prefs, boolean isGrid, OnFolderClick l) {
+        this(items, selectedFolderNames, prefs, isGrid, true, l);
+    }
+
+    FolderAdapter(ArrayList<FolderItem> items, HashSet<String> selectedFolderNames, PrefsManager prefs, boolean isGrid, boolean showMore, OnFolderClick l) {
         this.items = new ArrayList<>(items);
         this.selectedFolderNames = selectedFolderNames;
         this.prefs = prefs;
         this.isGrid = isGrid;
+        this.showMore = showMore;
         this.listener = l;
         refreshPrefs();
         this.snapshots = captureSnapshots(this.items);
@@ -128,7 +138,8 @@ class FolderAdapter extends RecyclerView.Adapter<FolderAdapter.VH> {
         boolean selMode = selectedFolderNames != null && !selectedFolderNames.isEmpty();
         for (FolderItem f : list) {
             boolean excluded = f.name != null && prefs.isFolderExcluded(f.name);
-            boolean selected = selectedFolderNames != null && f.name != null && selectedFolderNames.contains(f.name);
+            String uKey = f.uniqueKey();
+            boolean selected = selectedFolderNames != null && (selectedFolderNames.contains(uKey) || (f.name != null && selectedFolderNames.contains(f.name)));
             out.add(new FolderSnapshot(f, excluded, selected, selMode, darkMode, accentColor));
         }
         return out;
@@ -191,7 +202,7 @@ class FolderAdapter extends RecyclerView.Adapter<FolderAdapter.VH> {
         boolean isExcluded = f.name != null && prefs.isFolderExcluded(f.name);
         if (h.tvFolderDate != null) {
             if (isExcluded) {
-                h.tvFolderDate.setText("VAULT");
+                h.tvFolderDate.setText("HIDDEN");
                 h.tvFolderDate.setTextColor(NexaTheme.inkSecondary(darkMode));
                 h.tvFolderDate.setBackground(NexaTheme.roundedShape(NexaTheme.pillBg(darkMode), UiHelper.dp(ctx, 6)));
                 h.tvFolderDate.setVisibility(View.VISIBLE);
@@ -214,23 +225,11 @@ class FolderAdapter extends RecyclerView.Adapter<FolderAdapter.VH> {
         h.btnMore.setImageTintList(ColorStateList.valueOf(NexaTheme.inkSecondary(darkMode)));
 
         boolean selectionMode = selectedFolderNames != null && !selectedFolderNames.isEmpty();
-        boolean isSelected = selectedFolderNames != null && f.name != null && selectedFolderNames.contains(f.name);
+        String uKey = f.uniqueKey();
+        boolean isSelected = selectedFolderNames != null && (selectedFolderNames.contains(uKey) || (f.name != null && selectedFolderNames.contains(f.name)));
 
-        if (h.ivSelectCheck != null) {
-            if (selectionMode) {
-                h.ivSelectCheck.setVisibility(View.VISIBLE);
-                if (isSelected) {
-                    h.ivSelectCheck.setImageResource(R.drawable.ic_select_checked);
-                    h.ivSelectCheck.setImageTintList(ColorStateList.valueOf(accentColor));
-                } else {
-                    h.ivSelectCheck.setImageResource(R.drawable.bg_select_unchecked);
-                    h.ivSelectCheck.setImageTintList(ColorStateList.valueOf(NexaTheme.inkSecondary(darkMode)));
-                }
-            } else {
-                h.ivSelectCheck.setVisibility(View.GONE);
-            }
-        }
-        h.btnMore.setVisibility(selectionMode ? View.GONE : View.VISIBLE);
+        UiHelper.bindSelectionCheckbox(h.ivSelectCheck, selectionMode, isSelected, accentColor);
+        h.btnMore.setVisibility((selectionMode || !showMore) ? View.GONE : View.VISIBLE);
 
         if (h.root != null) {
             if (isSelected) {
@@ -251,7 +250,7 @@ class FolderAdapter extends RecyclerView.Adapter<FolderAdapter.VH> {
         h.btnMore.setOnClickListener(v -> listener.onMore(f, v));
         h.itemView.setOnLongClickListener(v -> {
             if (selectedFolderNames != null) listener.onToggleSelect(f);
-            else listener.onMore(f, h.btnMore);
+            else if (showMore) listener.onMore(f, h.btnMore);
             return true;
         });
     }
@@ -403,6 +402,10 @@ class VideoAdapter extends RecyclerView.Adapter<VideoAdapter.VH> {
         this.listener = l;
         refreshPrefs();
         this.snapshots = captureSnapshots(this.items);
+    }
+
+    boolean isPickerMode() {
+        return pickerMode;
     }
 
     void setActiveResumePath(String path) {
@@ -625,20 +628,7 @@ class VideoAdapter extends RecyclerView.Adapter<VideoAdapter.VH> {
 
         boolean selectionMode = pickerMode || !selectedPaths.isEmpty();
         boolean isSelected = selectedPaths.contains(item.path);
-        if (h.ivSelectCheck != null) {
-            if (selectionMode) {
-                h.ivSelectCheck.setVisibility(View.VISIBLE);
-                if (isSelected) {
-                    h.ivSelectCheck.setImageResource(R.drawable.ic_select_checked);
-                    h.ivSelectCheck.setImageTintList(ColorStateList.valueOf(accentColor));
-                } else {
-                    h.ivSelectCheck.setImageResource(R.drawable.bg_select_unchecked);
-                    h.ivSelectCheck.setImageTintList(ColorStateList.valueOf(NexaTheme.inkSecondary(darkMode)));
-                }
-            } else {
-                h.ivSelectCheck.setVisibility(View.GONE);
-            }
-        }
+        UiHelper.bindSelectionCheckbox(h.ivSelectCheck, selectionMode, isSelected, accentColor);
         if (h.root != null) {
             if (isSelected) {
                 h.root.setBackgroundColor(NexaTheme.surfaceHover(darkMode));

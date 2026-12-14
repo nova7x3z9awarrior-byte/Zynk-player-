@@ -698,6 +698,7 @@ final class FileManagerHelper {
 
     static void migrateVideoPrefsPath(PrefsManager prefs, String oldPath, String newPath) {
         if (prefs == null || oldPath == null || newPath == null || oldPath.equals(newPath)) return;
+        prefs.migrateVideoMetadata(oldPath, newPath);
         long pos = prefs.getPosition(oldPath);
         if (pos > 0L) {
             prefs.savePosition(newPath, pos);

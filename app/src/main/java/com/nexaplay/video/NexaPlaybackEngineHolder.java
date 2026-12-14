@@ -15,6 +15,7 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 import org.videolan.libvlc.LibVLC;
 import org.videolan.libvlc.Media;
@@ -86,7 +87,58 @@ public final class NexaPlaybackEngineHolder {
     @Nullable public String externalSubtitleName;
     @Nullable public java.util.List<SubtitleCueParser.Cue> activeExternalCues;
 
+    public boolean activeIsVaultItem = false;
+    @Nullable public android.os.ParcelFileDescriptor activeVaultPfd;
+    @Nullable public File tempSubFile;
+    @Nullable public File tempAudioFile;
+    @Nullable public File tempIntentVideoFile;
+
     @Nullable public AttachedPlayerCallbacks attachedCallbacks;
+
+    public void setActiveVaultPfd(@Nullable android.os.ParcelFileDescriptor pfd) {
+        if (activeVaultPfd != null && activeVaultPfd != pfd) {
+            try { activeVaultPfd.close(); } catch (Exception ignored) {}
+        }
+        activeVaultPfd = pfd;
+    }
+
+    public void closeActiveVaultPfd() {
+        if (activeVaultPfd != null) {
+            try { activeVaultPfd.close(); } catch (Exception ignored) {}
+            activeVaultPfd = null;
+        }
+    }
+
+    public void replaceTempSubFile(@Nullable File f) {
+        if (tempSubFile != null && !tempSubFile.equals(f) && tempSubFile.exists()) {
+            tempSubFile.delete();
+        }
+        tempSubFile = f;
+    }
+
+    public void replaceTempAudioFile(@Nullable File f) {
+        if (tempAudioFile != null && !tempAudioFile.equals(f) && tempAudioFile.exists()) {
+            tempAudioFile.delete();
+        }
+        tempAudioFile = f;
+    }
+
+    public void replaceTempIntentVideoFile(@Nullable File f) {
+        if (tempIntentVideoFile != null && !tempIntentVideoFile.equals(f) && tempIntentVideoFile.exists()) {
+            tempIntentVideoFile.delete();
+        }
+        tempIntentVideoFile = f;
+    }
+
+    public void cleanupTempFiles() {
+        closeActiveVaultPfd();
+        if (tempSubFile != null && tempSubFile.exists()) tempSubFile.delete();
+        tempSubFile = null;
+        if (tempAudioFile != null && tempAudioFile.exists()) tempAudioFile.delete();
+        tempAudioFile = null;
+        if (tempIntentVideoFile != null && tempIntentVideoFile.exists()) tempIntentVideoFile.delete();
+        tempIntentVideoFile = null;
+    }
 
     public boolean isSessionAliveFor(@Nullable String keyPath) {
         if (!hasActiveSession || keyPath == null || activeKeyPath == null) return false;
@@ -132,7 +184,7 @@ public final class NexaPlaybackEngineHolder {
     }
 
     public void savePositionIfPossible(Context context) {
-        if (context == null || activeKeyPath == null) return;
+        if (context == null || activeKeyPath == null || activeIsVaultItem) return;
         VideoItem item = getCurrentPlaylistItem();
         if (item != null && item.isVaultItem) return;
         long pos = getCurrentPositionMs();
@@ -214,9 +266,18 @@ public final class NexaPlaybackEngineHolder {
 
     private void playHeadlessCurrentIndex(Context context) {
         VideoItem item = getCurrentPlaylistItem();
-        if (item == null || item.path == null || item.isVaultItem) return;
-        activeKeyPath = item.path;
-        activePlayPath = item.path;
+        if (item == null) return;
+        boolean isVault = item.isVaultItem && item.vaultFileName != null && !item.vaultFileName.isEmpty();
+        if (!isVault && (item.path == null || item.path.isEmpty())) return;
+
+        closeActiveVaultPfd();
+        activeIsVaultItem = isVault;
+        String playPath = isVault
+                ? VaultCipherDataSource.buildUri(item.vaultFileName).toString()
+                : item.path;
+        String keyPath = (item.path != null && !item.path.isEmpty()) ? item.path : playPath;
+        activeKeyPath = keyPath;
+        activePlayPath = playPath;
         activeTitle = item.title != null ? item.title : "Media";
         activeFolderName = item.folderName;
         totalLen = Math.max(0L, item.duration);
@@ -224,15 +285,26 @@ public final class NexaPlaybackEngineHolder {
         isEnded = false;
         PlaylistHolder.lastPlayedPath = item.path;
         PrefsManager pm = new PrefsManager(context.getApplicationContext());
-        pm.addHistory(item.path, item.title);
-        pm.markWatched(item.path);
-        long startPos = pm.isResumeEnabled() ? PrefsManager.computeResumeBackstepMs(pm.getPosition(item.path), item.duration) : 0L;
+        long startPos = 0L;
+        if (!isVault) {
+            pm.addHistory(item.path, item.title);
+            pm.markWatched(item.path);
+            startPos = pm.isResumeEnabled() ? PrefsManager.computeResumeBackstepMs(pm.getPosition(item.path), item.duration) : 0L;
+        }
 
         syncHeadlessAudioFocus(context, true);
         try {
             if (activeEngine == ENGINE_EXO && exoPlayer != null) {
-                Uri uri = item.path.startsWith("content://") ? Uri.parse(item.path) : Uri.fromFile(new File(item.path));
-                exoPlayer.setMediaItem(new MediaItem.Builder().setUri(uri).build(), startPos);
+                Uri uri = (isVault || playPath.startsWith("content://")) ? Uri.parse(playPath) : Uri.fromFile(new File(playPath));
+                MediaItem mediaItem = new MediaItem.Builder().setUri(uri).build();
+                if (isVault) {
+                    VaultManager vm = new VaultManager(context.getApplicationContext());
+                    exoPlayer.setMediaSource(
+                            new ProgressiveMediaSource.Factory(new VaultCipherDataSource.Factory(vm)).createMediaSource(mediaItem),
+                            0L);
+                } else {
+                    exoPlayer.setMediaItem(mediaItem, startPos);
+                }
                 exoPlayer.prepare();
                 exoPlayer.setPlaybackParameters(new PlaybackParameters(currentSpeed));
                 exoPlayer.setVolume(isMuted ? 0f : 1f);
@@ -241,12 +313,22 @@ public final class NexaPlaybackEngineHolder {
             } else if (activeEngine == ENGINE_VLC && libVLC != null && vlcPlayer != null) {
                 if (vlcCurrentMedia != null) {
                     try { vlcCurrentMedia.release(); } catch (Exception ignored) {}
+                    vlcCurrentMedia = null;
                 }
-                Media m = item.path.startsWith("content://")
-                        ? new Media(libVLC, Uri.parse(item.path))
-                        : new Media(libVLC, item.path);
-                if (startPos >= 2000L && !item.path.startsWith("content://")) {
-                    m.addOption(":start-time=" + (startPos / 1000.0));
+                Media m;
+                if (isVault) {
+                    VaultManager vm = new VaultManager(context.getApplicationContext());
+                    android.os.ParcelFileDescriptor pfd = vm.openStreamingPipe(item);
+                    if (pfd == null) return;
+                    setActiveVaultPfd(pfd);
+                    m = new Media(libVLC, pfd.getFileDescriptor());
+                } else {
+                    m = playPath.startsWith("content://")
+                            ? new Media(libVLC, Uri.parse(playPath))
+                            : new Media(libVLC, playPath);
+                    if (startPos >= 2000L && !playPath.startsWith("content://")) {
+                        m.addOption(":start-time=" + (startPos / 1000.0));
+                    }
                 }
                 vlcCurrentMedia = m;
                 vlcPlayer.setMedia(m);
@@ -376,11 +458,13 @@ public final class NexaPlaybackEngineHolder {
             libVLC = null;
         }
         hasActiveSession = false;
+        activeIsVaultItem = false;
         activePlayPath = null;
         activeKeyPath = null;
         activeExternalCues = null;
         externalSubtitleName = null;
         usingExternalSubtitle = false;
+        cleanupTempFiles();
     }
 
     public void stopAndReleaseAll(@Nullable Context context) {

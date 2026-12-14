@@ -288,6 +288,68 @@ final class UiHelper {
         return et;
     }
 
+    static EditText styledMultilineInput(Context ctx, String hint, @Nullable String initialText) {
+        EditText et = styledInput(ctx, hint, null);
+        et.setSingleLine(false);
+        et.setHorizontallyScrolling(false);
+        et.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        et.setMinLines(1);
+        et.setMaxLines(10);
+        et.setGravity(Gravity.TOP | Gravity.START);
+        et.setLineSpacing(dp(ctx, 2f), 1.15f);
+        et.setFilters(new android.text.InputFilter[] {
+                (source, start, end, dest, dstart, dend) -> {
+                    if (source == null || source.length() == 0) return null;
+                    boolean hasNewline = false;
+                    for (int i = start; i < end; i++) {
+                        char c = source.charAt(i);
+                        if (c == '\n' || c == '\r') {
+                            hasNewline = true;
+                            break;
+                        }
+                    }
+                    if (!hasNewline) return null;
+                    StringBuilder sb = new StringBuilder(end - start);
+                    for (int i = start; i < end; i++) {
+                        char c = source.charAt(i);
+                        if (c != '\n' && c != '\r') sb.append(c);
+                    }
+                    return sb.toString();
+                }
+        });
+        if (initialText != null) {
+            et.setText(initialText);
+            et.setSelection(et.getText().length());
+        }
+        return et;
+    }
+
+    static void bindSelectionCheckbox(@Nullable ImageView iv, boolean visible, boolean isSelected, int accentColor) {
+        if (iv == null) return;
+        if (!visible) {
+            iv.setVisibility(View.GONE);
+            return;
+        }
+        Context ctx = iv.getContext();
+        iv.setVisibility(View.VISIBLE);
+        int radiusPx = dp(ctx, 6);
+        if (isSelected) {
+            iv.setBackground(NexaTheme.roundedShape(accentColor, radiusPx));
+            int pad = dp(ctx, 4);
+            iv.setPadding(pad, pad, pad, pad);
+            iv.setImageResource(R.drawable.ic_check_tick);
+            iv.setImageTintList(ColorStateList.valueOf(Color.WHITE));
+        } else {
+            int strokePx = Math.max(1, dp(ctx, 1.8f));
+            iv.setBackground(NexaTheme.roundedStrokeShape(Color.TRANSPARENT, 0xFF5A5A60, strokePx, radiusPx));
+            iv.setPadding(0, 0, 0, 0);
+            iv.setImageDrawable(null);
+            iv.setImageTintList(null);
+        }
+    }
+
     static void setupBottomSheet(BottomSheetDialog bs) {
         configureSheet(bs, false, -1f);
     }

@@ -30,6 +30,12 @@ class ZynkMediaRepository private constructor(
     private val hydrationLock = Any()
 
     @Volatile
+    private var cachedVideosList: List<CachedVideoEntity> = emptyList()
+
+    @Volatile
+    private var cachedVideosReady = false
+
+    @Volatile
     private var hydrated = false
 
     init {
@@ -47,6 +53,10 @@ class ZynkMediaRepository private constructor(
         synchronized(hydrationLock) {
             if (hydrated) return
             migrateLegacyDataIfNeeded()
+            if (!cachedVideosReady) {
+                cachedVideosList = db.cachedVideoDao().getAllBlocking()
+                cachedVideosReady = true
+            }
             val states = db.playbackStateDao().getAllBlocking()
             stateMap.clear()
             for (s in states) {
@@ -55,6 +65,11 @@ class ZynkMediaRepository private constructor(
             val history = db.historyDao().getRecentBlocking(60)
             historyList.clear()
             historyList.addAll(history)
+            val allBookmarks = db.bookmarkDao().getAllBlocking()
+            bookmarksMap.clear()
+            for (bm in allBookmarks) {
+                bookmarksMap.getOrPut(bm.videoPath) { ArrayList() }.add(bm)
+            }
             hydrated = true
         }
     }
@@ -232,15 +247,38 @@ class ZynkMediaRepository private constructor(
     }
 
     // --- Library Cache ---
+    fun getCachedVideosSnapshot(): List<CachedVideoEntity>? {
+        return if (cachedVideosReady) cachedVideosList else null
+    }
+
     fun getCachedVideosBlocking(): List<CachedVideoEntity> {
         ensureHydratedBlocking()
-        return db.cachedVideoDao().getAllBlocking()
+        return cachedVideosList
     }
 
     fun replaceCachedVideos(items: List<CachedVideoEntity>) {
+        val copy = ArrayList(items)
+        cachedVideosList = copy
+        cachedVideosReady = true
         ioExecutor.execute {
             ensureHydratedBlocking()
-            db.cachedVideoDao().replaceAllBlocking(items)
+            db.cachedVideoDao().replaceAllBlocking(copy)
+        }
+    }
+
+    fun removeCachedVideosByPaths(paths: Collection<String>) {
+        if (paths.isEmpty()) return
+        val copy = paths.filter { it.isNotEmpty() }
+        if (copy.isEmpty()) return
+        if (cachedVideosReady) {
+            val removeSet = copy.toHashSet()
+            cachedVideosList = cachedVideosList.filter { it.path !in removeSet }
+        }
+        ioExecutor.execute {
+            ensureHydratedBlocking()
+            copy.chunked(400).forEach { chunk ->
+                db.cachedVideoDao().deleteByPathsBlocking(chunk)
+            }
         }
     }
 
@@ -440,6 +478,36 @@ class ZynkMediaRepository private constructor(
                 db.bookmarkDao().deleteByIdBlocking(rowId)
             }
             bookmarksMap[path] = ArrayList(db.bookmarkDao().getByPathBlocking(path))
+        }
+    }
+
+    fun migrateVideoPath(oldPath: String, newPath: String) {
+        if (oldPath.isEmpty() || newPath.isEmpty() || oldPath == newPath) return
+        val existingState = stateMap.remove(oldPath)
+        if (existingState != null) {
+            stateMap[newPath] = existingState.copy(path = newPath)
+        }
+        val oldBookmarks = bookmarksMap.remove(oldPath)
+        if (oldBookmarks != null && oldBookmarks.isNotEmpty()) {
+            val migrated = ArrayList<BookmarkEntity>(oldBookmarks.size)
+            for (b in oldBookmarks) migrated.add(b.copy(videoPath = newPath))
+            bookmarksMap[newPath] = migrated
+        }
+        for (i in historyList.indices) {
+            val h = historyList[i]
+            if (h.path == oldPath) {
+                historyList[i] = h.copy(path = newPath)
+            }
+        }
+        ioExecutor.execute {
+            ensureHydratedBlocking()
+            val dbState = db.playbackStateDao().getByPathBlocking(oldPath)
+            if (dbState != null) {
+                db.playbackStateDao().upsertBlocking(dbState.copy(path = newPath))
+                db.playbackStateDao().deleteByPathBlocking(oldPath)
+            }
+            db.bookmarkDao().migratePathBlocking(oldPath, newPath)
+            db.historyDao().migratePathBlocking(oldPath, newPath)
         }
     }
 

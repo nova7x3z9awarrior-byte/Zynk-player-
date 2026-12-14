@@ -651,7 +651,7 @@ final class PlayerOverlayHelper {
         PrefsManager prefs = host.getPrefs();
         VideoItem cur = host.getCurrentItem();
         boolean isFav = cur != null && cur.path != null && prefs.isFavorite(cur.path);
-        String[] decNames = {"HW", "HW", "HW+", "SW"};
+        String[] decNames = {"Auto", "HW", "HW+", "SW"};
         int dMode = Math.max(0, Math.min(3, host.getActiveDecoderMode()));
 
         addToolCell(act, grid, R.drawable.ic_decoder, "Decoder\n(" + decNames[dMode] + ")", dMode == MediaProbeHelper.DECODER_SW, accent, accentSoft, v -> {

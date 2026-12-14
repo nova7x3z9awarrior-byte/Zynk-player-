@@ -146,7 +146,7 @@ public class NexaPlaybackService extends Service {
                 .setOngoing(playing)
                 .setOnlyAlertOnce(true)
                 .setSilent(true)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setVisibility(holder.activeIsVaultItem ? NotificationCompat.VISIBILITY_SECRET : NotificationCompat.VISIBILITY_PUBLIC)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .addAction(R.drawable.ic_prev, "Previous", makeServiceAction(ACTION_PREV, 1))
                 .addAction(playing ? R.drawable.ic_pause : R.drawable.ic_play,
