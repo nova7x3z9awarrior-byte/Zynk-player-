@@ -741,6 +741,54 @@ class ZynkUpgradeRobolectricTest {
         assertFalse(dlg.isShowing)
     }
 
+    @Test
+    fun playerSeekBarPaddingTwoLineTitlesAndVaultMultiSelect_matchSpec() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val themedCtx = android.view.ContextThemeWrapper(ctx, R.style.AppTheme)
+
+        // 1. Two-line video titles in item_video.xml
+        val videoRow = android.view.LayoutInflater.from(themedCtx).inflate(R.layout.item_video, null)
+        val tvTitle = videoRow.findViewById<android.widget.TextView>(R.id.tvVideoTitle)
+        assertNotNull(tvTitle)
+        assertEquals(2, tvTitle.maxLines)
+
+        // 2. Player SeekBar thumb padding & unclipped container prevent start/end dot clipping
+        val playerRoot = android.view.LayoutInflater.from(themedCtx).inflate(R.layout.activity_player, null)
+        val seekBarRow = playerRoot.findViewById<android.view.ViewGroup>(R.id.seekBarRow)
+        val seekBar = playerRoot.findViewById<android.widget.SeekBar>(R.id.seekBar)
+        assertNotNull(seekBarRow)
+        assertNotNull(seekBar)
+        assertFalse(seekBarRow.clipChildren)
+        assertFalse(seekBarRow.clipToPadding)
+        assertTrue(seekBar.paddingStart >= UiHelper.dp(ctx, 11f))
+        assertTrue(seekBar.paddingEnd >= UiHelper.dp(ctx, 11f))
+        assertEquals(UiHelper.dp(ctx, 8f), seekBar.thumbOffset)
+
+        // 3. Vault multi-select action bar & unique selectionKey for vault items
+        val vaultRoot = android.view.LayoutInflater.from(themedCtx).inflate(R.layout.activity_vault, null)
+        val actionBar = vaultRoot.findViewById<android.view.View>(R.id.vaultSelectionActionBar)
+        assertNotNull(actionBar)
+        assertEquals(android.view.View.GONE, actionBar.visibility)
+        assertNotNull(vaultRoot.findViewById<android.view.View>(R.id.btnVaultBarSelectAll))
+        assertNotNull(vaultRoot.findViewById<android.view.View>(R.id.btnVaultBarRestore))
+        assertNotNull(vaultRoot.findViewById<android.view.View>(R.id.btnVaultBarDelete))
+        assertEquals("All", vaultRoot.findViewById<android.widget.TextView>(R.id.tvVaultBarSelectAll).text.toString())
+        assertEquals("Restore", vaultRoot.findViewById<android.widget.TextView>(R.id.tvVaultBarRestore).text.toString())
+        assertEquals("Delete", vaultRoot.findViewById<android.widget.TextView>(R.id.tvVaultBarDelete).text.toString())
+
+        val vaultItem = VideoItem().apply {
+            isVaultItem = true
+            vaultFileName = "vault_999.nxc"
+            path = "/storage/emulated/0/Movies/dup.mp4"
+        }
+        assertEquals("vault_999.nxc", VideoAdapter.selectionKey(vaultItem))
+        val normalItem = VideoItem().apply {
+            isVaultItem = false
+            path = "/storage/emulated/0/Movies/normal.mp4"
+        }
+        assertEquals("/storage/emulated/0/Movies/normal.mp4", VideoAdapter.selectionKey(normalItem))
+    }
+
     private fun containsSlice(haystack: ByteArray, needle: ByteArray): Boolean {
         if (needle.isEmpty() || haystack.size < needle.size) return false
         outer@ for (i in 0..(haystack.size - needle.size)) {

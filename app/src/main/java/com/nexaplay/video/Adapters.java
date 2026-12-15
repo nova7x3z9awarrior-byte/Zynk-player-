@@ -326,6 +326,7 @@ class VideoAdapter extends RecyclerView.Adapter<VideoAdapter.VH> {
     private static final String PAYLOAD_META_OR_SELECTION = "meta_sel";
 
     private static final class VideoSnapshot {
+        final String key;
         final String path;
         final String title;
         final long duration;
@@ -359,6 +360,7 @@ class VideoAdapter extends RecyclerView.Adapter<VideoAdapter.VH> {
                 boolean showExt,
                 boolean showBadges,
                 boolean isLastItem) {
+            this.key = selectionKey(item);
             this.path = item.path != null ? item.path : "";
             this.title = item.title != null ? item.title : "";
             this.duration = item.duration;
@@ -380,7 +382,7 @@ class VideoAdapter extends RecyclerView.Adapter<VideoAdapter.VH> {
         }
 
         boolean sameItem(VideoSnapshot o) {
-            return Objects.equals(path, o.path);
+            return Objects.equals(key, o.key);
         }
 
         boolean sameThumbSource(VideoSnapshot o) {
@@ -464,7 +466,7 @@ class VideoAdapter extends RecyclerView.Adapter<VideoAdapter.VH> {
             boolean isWatched = item.path != null && watchedSet != null && watchedSet.contains(item.path);
             boolean isCompleted = item.path != null && completedSet != null && completedSet.contains(item.path);
             boolean isFav = item.path != null && favSet != null && favSet.contains(item.path);
-            boolean isSelected = selectedPaths.contains(item.path);
+            boolean isSelected = selectedPaths.contains(selectionKey(item));
             boolean isActiveResume = activeResumePath != null && activeResumePath.equals(item.path);
             out.add(new VideoSnapshot(
                     item, savedPos, isWatched, isCompleted, isFav, isSelected,
@@ -659,7 +661,7 @@ class VideoAdapter extends RecyclerView.Adapter<VideoAdapter.VH> {
         h.btnMore.setImageTintList(ColorStateList.valueOf(NexaTheme.inkSecondary(darkMode)));
 
         boolean selectionMode = pickerMode || !selectedPaths.isEmpty();
-        boolean isSelected = selectedPaths.contains(item.path);
+        boolean isSelected = selectedPaths.contains(selectionKey(item));
         UiHelper.bindSelectionCheckbox(h.ivSelectCheck, selectionMode, isSelected, accentColor);
         if (h.root != null) {
             if (isSelected) {
@@ -689,6 +691,14 @@ class VideoAdapter extends RecyclerView.Adapter<VideoAdapter.VH> {
     }
 
     @Override public int getItemCount() { return items.size(); }
+
+    static String selectionKey(VideoItem item) {
+        if (item == null) return "";
+        if (item.isVaultItem && item.vaultFileName != null && !item.vaultFileName.isEmpty()) {
+            return item.vaultFileName;
+        }
+        return item.path != null ? item.path : "";
+    }
 
     static String formatBytesCompact(long bytes) {
         if (bytes <= 0L) return "0 MB";

@@ -1461,7 +1461,11 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
             layers.setId(0, android.R.id.background);
             layers.setId(1, android.R.id.progress);
             seekBar.setProgressDrawable(layers);
-            seekBar.setThumb(NexaTheme.ovalStrokeShape(accent, 0xFFF8F8F8, UiHelper.dp(this, 2.5f), UiHelper.dp(this, 15)));
+            int thumbSizePx = UiHelper.dp(this, 16);
+            int sidePadPx = UiHelper.dp(this, 11);
+            seekBar.setPadding(sidePadPx, 0, sidePadPx, 0);
+            seekBar.setThumb(NexaTheme.ovalStrokeShape(accent, 0xFFF8F8F8, UiHelper.dp(this, 2.5f), thumbSizePx));
+            seekBar.setThumbOffset(thumbSizePx / 2);
         }
         updateDecoderBadgeUi();
         updateSpeedBadgeUi();

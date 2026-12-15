@@ -493,20 +493,24 @@
                 android:id="@+id/seekBarRow"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="0dp">
+                android:layout_marginBottom="0dp"
+                android:clipChildren="false"
+                android:clipToPadding="false">
 
                 <SeekBar
                     android:id="@+id/seekBar"
                     android:layout_width="match_parent"
-                    android:layout_height="20dp"
+                    android:layout_height="28dp"
                     android:maxHeight="5dp"
-                    android:minHeight="20dp"
-                    android:paddingStart="4dp"
-                    android:paddingEnd="4dp"
+                    android:minHeight="28dp"
+                    android:paddingStart="11dp"
+                    android:paddingTop="0dp"
+                    android:paddingEnd="11dp"
+                    android:paddingBottom="0dp"
                     android:progressDrawable="@drawable/seek_progress"
                     android:splitTrack="false"
                     android:thumb="@drawable/seek_thumb"
-                    android:thumbOffset="0dp" />
+                    android:thumbOffset="8dp" />
             </FrameLayout>
 
             <!-- Current Time & Remaining Time (-MM:SS) -->
