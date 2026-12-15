@@ -357,10 +357,20 @@ class ZynkUpgradeRobolectricTest {
             assertEquals(otherVideo.absolutePath, remainingCached[0].path)
 
             assertTrue(vaultMgr.restoreFromVault(lockedItem))
-            assertTrue(srcVideo.exists())
-            assertArrayEquals(payload, srcVideo.readBytes())
+            val restoreDir = File(
+                android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES),
+                VaultManager.RESTORE_FOLDER_NAME
+            )
+            val restoredFile = File(restoreDir, "clip_test.mp4")
+            assertTrue(restoredFile.exists())
+            assertArrayEquals(payload, restoredFile.readBytes())
+            assertFalse(srcVideo.exists())
             assertEquals(0, vaultMgr.vaultVideos.size)
         } finally {
+            File(
+                android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES),
+                VaultManager.RESTORE_FOLDER_NAME
+            ).deleteRecursively()
             tmpDir.deleteRecursively()
             db.close()
         }
@@ -521,10 +531,25 @@ class ZynkUpgradeRobolectricTest {
             val lockedItem = vaultMgr.vaultVideos.first { it.vaultFileName == outcome.vaultFileName }
             val restoreRes = vaultMgr.restoreFromVaultDetailed(lockedItem)
             assertTrue(restoreRes.success)
-            assertFalse(restoreRes.relocated)
-            assertTrue(srcFile.exists())
-            assertArrayEquals(payload, srcFile.readBytes())
+            assertEquals("Zynk Vault", restoreRes.displayPath)
+            val restoreDir = File(
+                android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES),
+                VaultManager.RESTORE_FOLDER_NAME
+            )
+            val restoredFile = File(restoreDir, "full_enc_demo.mp4")
+            assertTrue(restoredFile.exists())
+            assertArrayEquals(payload, restoredFile.readBytes())
+            assertFalse(srcFile.exists())
+
+            val themedCtx = android.view.ContextThemeWrapper(ctx, R.style.AppTheme)
+            val vaultRoot = android.view.LayoutInflater.from(themedCtx).inflate(R.layout.activity_vault, null)
+            assertEquals(android.view.View.GONE, vaultRoot.findViewById<android.view.View>(R.id.btnVaultViewDropdown).visibility)
+            assertTrue(vaultRoot.findViewById<android.view.View>(R.id.btnConfirmEncrypt) is androidx.appcompat.widget.AppCompatButton)
         } finally {
+            File(
+                android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES),
+                VaultManager.RESTORE_FOLDER_NAME
+            ).deleteRecursively()
             tmpDir.deleteRecursively()
         }
     }

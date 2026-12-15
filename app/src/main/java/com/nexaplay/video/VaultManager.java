@@ -55,6 +55,7 @@ public class VaultManager {
     private static final byte[] MAGIC_V3 = new byte[]{'N', 'X', 'V', '3'};
     private static final byte[] MAGIC_H2 = new byte[]{'N', 'X', 'H', '2'};
     private static final byte[] MAGIC_C2 = new byte[]{'N', 'X', 'C', '2'};
+    public static final String RESTORE_FOLDER_NAME = "Zynk Vault";
     public static final int MAX_PIN_ATTEMPTS = 10;
     public static final long LOCKOUT_DURATION_MS = 60_000L;
     private static final int STREAM_BUF_BYTES = 1024 * 1024; // 1 MB zero-alloc AES-CTR streaming buffer
@@ -811,15 +812,13 @@ public class VaultManager {
     }
 
     private File resolveRestoreDestination(VideoItem item) {
-        if (item.path != null && !item.path.startsWith("content://") && !item.path.isEmpty()) {
-            File target = new File(item.path);
-            return makeUniqueDestination(target);
-        }
-        File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES);
-        File restoredDir = new File(dir, "ZynkPlayer");
-        if (!restoredDir.exists()) restoredDir.mkdirs();
-        String safeTitle = item.title != null && !item.title.isEmpty() ? item.title : ("restored_" + System.currentTimeMillis() + ".mp4");
-        return makeUniqueDestination(new File(restoredDir, safeTitle));
+        File moviesDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES);
+        File zynkVaultDir = new File(moviesDir, RESTORE_FOLDER_NAME);
+        if (!zynkVaultDir.exists()) zynkVaultDir.mkdirs();
+        String safeTitle = (item != null && item.title != null && !item.title.trim().isEmpty())
+                ? item.title.trim()
+                : ("restored_" + System.currentTimeMillis() + ".mp4");
+        return makeUniqueDestination(new File(zynkVaultDir, safeTitle));
     }
 
     static File makeUniqueDestination(File target) {
@@ -851,8 +850,8 @@ public class VaultManager {
             if (pub.renameTo(dst)) {
                 hdr.delete();
                 removeMeta(item.vaultFileName);
-                MediaScannerConnection.scanFile(context, new String[]{dst.getAbsolutePath()}, null, null);
-                return new RestoreResult(true, false, dst.getParentFile() != null ? dst.getParentFile().getName() : dst.getAbsolutePath());
+                scanFileSync(dst.getAbsolutePath());
+                return new RestoreResult(true, false, RESTORE_FOLDER_NAME);
             }
             try (FileChannel inCh = new FileInputStream(pub).getChannel();
                  FileChannel outCh = new FileOutputStream(dst).getChannel()) {
@@ -860,8 +859,8 @@ public class VaultManager {
                 pub.delete();
                 hdr.delete();
                 removeMeta(item.vaultFileName);
-                MediaScannerConnection.scanFile(context, new String[]{dst.getAbsolutePath()}, null, null);
-                return new RestoreResult(true, false, dst.getParentFile() != null ? dst.getParentFile().getName() : dst.getAbsolutePath());
+                scanFileSync(dst.getAbsolutePath());
+                return new RestoreResult(true, false, RESTORE_FOLDER_NAME);
             } catch (Exception e) {
                 dst.delete();
                 reLockIfNeeded(item);
@@ -876,9 +875,7 @@ public class VaultManager {
             src.delete();
             removeMeta(item.vaultFileName);
             scanFileSync(dst.getAbsolutePath());
-            boolean relocated = item.path == null || item.path.startsWith("content://")
-                    || !dst.getParent().equals(new File(item.path).getParent());
-            return new RestoreResult(true, relocated, dst.getParentFile() != null ? dst.getParentFile().getName() : dst.getAbsolutePath());
+            return new RestoreResult(true, false, RESTORE_FOLDER_NAME);
         }
         dst.delete();
 
@@ -902,64 +899,12 @@ public class VaultManager {
         } catch (Exception ignored) {}
     }
 
-    @Nullable
-    private static String extractStorageRelativeDir(@Nullable String origPath) {
-        if (origPath == null || origPath.startsWith("content://") || origPath.trim().isEmpty()) return null;
-        File parent = new File(origPath).getParentFile();
-        if (parent == null) return null;
-        String norm = parent.getAbsolutePath().replace('\\', '/');
-        String extRoot = Environment.getExternalStorageDirectory().getAbsolutePath().replace('\\', '/');
-        String rel = null;
-        if (norm.startsWith(extRoot + "/")) {
-            rel = norm.substring(extRoot.length() + 1);
-        } else {
-            int idx = norm.indexOf("/emulated/0/");
-            if (idx >= 0) {
-                rel = norm.substring(idx + "/emulated/0/".length());
-            } else {
-                String prefix = "/storage/";
-                if (norm.startsWith(prefix)) {
-                    int nextSlash = norm.indexOf('/', prefix.length());
-                    if (nextSlash > 0 && nextSlash + 1 < norm.length()) {
-                        rel = norm.substring(nextSlash + 1);
-                    }
-                }
-            }
-        }
-        if (rel == null) return null;
-        rel = rel.trim();
-        while (rel.startsWith("/")) rel = rel.substring(1);
-        while (rel.endsWith("/")) rel = rel.substring(0, rel.length() - 1);
-        return rel.isEmpty() ? null : rel;
-    }
-
     private RestoreResult restoreViaMediaStore(File src, VideoItem item) {
         String displayName = (item.title != null && !item.title.trim().isEmpty())
                 ? item.title.trim()
                 : ("restored_" + System.currentTimeMillis() + ".mp4");
-        String folder = resolveVaultFolderName(item.folderName, item.path);
-        String origRel = extractStorageRelativeDir(item.path);
-
         Uri collectionUri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
-        String relPath = Environment.DIRECTORY_MOVIES + "/" + ("Vault".equals(folder) ? "ZynkPlayer" : folder);
-        boolean relocated = true;
-
-        if (origRel != null) {
-            if (origRel.equals(Environment.DIRECTORY_MOVIES)
-                    || origRel.startsWith(Environment.DIRECTORY_MOVIES + "/")
-                    || origRel.equals(Environment.DIRECTORY_DCIM)
-                    || origRel.startsWith(Environment.DIRECTORY_DCIM + "/")) {
-                collectionUri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
-                relPath = origRel;
-                relocated = false;
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-                    && (origRel.equals(Environment.DIRECTORY_DOWNLOADS)
-                    || origRel.startsWith(Environment.DIRECTORY_DOWNLOADS + "/"))) {
-                collectionUri = MediaStore.Downloads.EXTERNAL_CONTENT_URI;
-                relPath = origRel;
-                relocated = false;
-            }
-        }
+        String relPath = Environment.DIRECTORY_MOVIES + "/" + RESTORE_FOLDER_NAME;
 
         ContentValues cv = new ContentValues();
         cv.put(MediaStore.MediaColumns.DISPLAY_NAME, displayName);
@@ -986,7 +931,7 @@ public class VaultManager {
                 done.put(MediaStore.MediaColumns.IS_PENDING, 0);
                 context.getContentResolver().update(inserted, done, null, null);
             }
-            return new RestoreResult(true, relocated, relPath);
+            return new RestoreResult(true, false, RESTORE_FOLDER_NAME);
         } catch (Exception e) {
             if (inserted != null) {
                 try { context.getContentResolver().delete(inserted, null, null); } catch (Exception ignored) {}

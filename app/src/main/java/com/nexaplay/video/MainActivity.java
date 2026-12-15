@@ -2642,8 +2642,8 @@ public class MainActivity extends AppCompatActivity {
             ivActionSelectAll.setImageTintList(ColorStateList.valueOf(isAllVisibleSelected() ? accent : NexaTheme.inkPrimary(dark)));
         }
         if (btnActionVault != null) {
-            btnActionVault.setVisibility(View.VISIBLE);
-            btnActionVault.setAlpha(selectedFolderNames.isEmpty() ? 1.0f : 0.45f);
+            btnActionVault.setVisibility(selectedFolderNames.isEmpty() ? View.VISIBLE : View.GONE);
+            btnActionVault.setAlpha(1.0f);
         }
         applyChromeInsetsAndPalette();
         if (active && fabResumePill != null) {

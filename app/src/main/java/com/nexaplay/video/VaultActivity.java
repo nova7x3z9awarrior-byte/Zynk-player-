@@ -75,17 +75,16 @@ public class VaultActivity extends AppCompatActivity {
     private boolean setupRecoveryPromptShown = false;
     private boolean pickerFallbackScanTriggered = false;
     private boolean unlocked = false, inPickerFolders = false;
-    private boolean vaultFoldersMode = true;
+    private int activeRecyclerMode = -1; // 0 = vault files, 1 = picker folders, 2 = picker videos
     private FolderItem openPickerFolder = null;
-    private FolderItem openVaultFolder = null;
     private String vaultSearchQuery = "";
     private int vaultSortMode = MediaLibraryScanner.SORT_NAME;
     private boolean vaultSortAsc = true;
 
     private final ExecutorService vaultBgExec = Executors.newSingleThreadExecutor();
     private final ArrayList<VideoItem> allVaultVideos = new ArrayList<>();
-    private final ArrayList<FolderItem> vaultFolders = new ArrayList<>();
     private final ArrayList<VideoItem> visibleVaultVideos = new ArrayList<>();
+    private final ArrayList<VideoItem> pickerFolderVideos = new ArrayList<>();
     private final HashSet<String> pickedPaths = new HashSet<>();
     private final ArrayList<VaultManager.LockOutcome> pendingScopedRollback = new ArrayList<>();
     private int pendingImmediateSuccessCount = 0;
@@ -267,7 +266,7 @@ public class VaultActivity extends AppCompatActivity {
             });
         }
         if (btnVaultViewDropdown != null) {
-            btnVaultViewDropdown.setOnClickListener(this::showVaultViewDropdown);
+            btnVaultViewDropdown.setVisibility(View.GONE);
         }
         if (btnVaultSort != null) {
             btnVaultSort.setOnClickListener(v -> SortSheetHelper.show(this, prefs, vaultSortMode, vaultSortAsc, (mode, asc) -> {
@@ -493,62 +492,6 @@ public class VaultActivity extends AppCompatActivity {
             if (imm != null) imm.hideSoftInputFromWindow(etVaultSearch.getWindowToken(), 0);
         }
         vaultSearchQuery = "";
-    }
-
-    private void showVaultViewDropdown(View anchor) {
-        boolean dark = prefs.isDarkMode();
-        int accent = prefs.getAccentColor();
-        int inkPrimary = NexaTheme.inkPrimary(dark);
-        int inkSecondary = NexaTheme.inkSecondary(dark);
-
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        int pad = UiHelper.dp(this, 8);
-        card.setPadding(pad, pad, pad, pad);
-        card.setBackground(NexaTheme.roundedStrokeShape(
-                NexaTheme.surfaceElevated(dark),
-                NexaTheme.borderPopover(dark),
-                UiHelper.dp(this, 1),
-                UiHelper.dp(this, 12)));
-        card.setElevation(UiHelper.dp(this, 8));
-
-        PopupWindow pw = new PopupWindow(card, UiHelper.dp(this, 168), ViewGroup.LayoutParams.WRAP_CONTENT, true);
-        pw.setOutsideTouchable(true);
-        pw.setElevation(UiHelper.dp(this, 8));
-
-        String[] labels = {"Folders", "All Videos"};
-        boolean[] modes = {true, false};
-        for (int i = 0; i < labels.length; i++) {
-            final boolean isFolders = modes[i];
-            boolean selected = (vaultFoldersMode == isFolders);
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(UiHelper.dp(this, 12), UiHelper.dp(this, 10), UiHelper.dp(this, 12), UiHelper.dp(this, 10));
-            row.setBackground(NexaTheme.roundedShape(selected ? NexaTheme.pillBg(dark) : Color.TRANSPARENT, UiHelper.dp(this, 8)));
-
-            TextView tv = new TextView(this);
-            tv.setText(labels[i]);
-            tv.setTextColor(selected ? inkPrimary : inkSecondary);
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-            tv.setTypeface(NexaTheme.inter(this, selected ? 700 : 500));
-            row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-            if (selected) {
-                ImageView check = new ImageView(this);
-                check.setImageResource(R.drawable.ic_check_circle);
-                check.setImageTintList(ColorStateList.valueOf(accent));
-                row.addView(check, new LinearLayout.LayoutParams(UiHelper.dp(this, 16), UiHelper.dp(this, 16)));
-            }
-            row.setOnClickListener(v -> {
-                pw.dismiss();
-                vaultFoldersMode = isFolders;
-                openVaultFolder = null;
-                renderVaultContentList();
-            });
-            card.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        }
-        pw.showAsDropDown(anchor, 0, UiHelper.dp(this, 4));
     }
 
     @Override protected void onDestroy() {
@@ -906,6 +849,23 @@ public class VaultActivity extends AppCompatActivity {
         recycler.setPadding(recycler.getPaddingLeft(), recycler.getPaddingTop(), recycler.getPaddingRight(), bottomPad);
     }
 
+    private void attachPickerFolderAdapter(ArrayList<FolderItem> folders) {
+        RecyclerView.Adapter<?> cur = recycler.getAdapter();
+        if (activeRecyclerMode == 1 && cur instanceof FolderAdapter) {
+            ((FolderAdapter) cur).submitList(folders);
+            return;
+        }
+        activeRecyclerMode = 1;
+        recycler.setAdapter(new FolderAdapter(folders, prefs, false, false, new FolderAdapter.OnFolderClick() {
+            @Override public void onClick(FolderItem f) {
+                openPickerFolder = f;
+                pickedPaths.clear();
+                renderVaultView();
+            }
+            @Override public void onMore(FolderItem f, View anchor) {}
+        }));
+    }
+
     private void renderVaultView() {
         if (inPickerFolders) {
             fabAdd.setVisibility(View.GONE);
@@ -935,18 +895,7 @@ public class VaultActivity extends AppCompatActivity {
                                 tvVaultEmpty.setText("No folders found");
                                 tvVaultEmpty.setVisibility(scanned.isEmpty() ? View.VISIBLE : View.GONE);
                                 if (inPickerFolders && openPickerFolder == null) {
-                                    if (recycler.getAdapter() instanceof FolderAdapter) {
-                                        ((FolderAdapter) recycler.getAdapter()).submitList(scanned);
-                                    } else {
-                                        recycler.setAdapter(new FolderAdapter(scanned, prefs, false, false, new FolderAdapter.OnFolderClick() {
-                                            @Override public void onClick(FolderItem f) {
-                                                openPickerFolder = f;
-                                                pickedPaths.clear();
-                                                renderVaultView();
-                                            }
-                                            @Override public void onMore(FolderItem f, View anchor) {}
-                                        }));
-                                    }
+                                    attachPickerFolderAdapter(scanned);
                                 }
                             } else {
                                 tvVaultEmpty.setText("No folders found");
@@ -957,29 +906,28 @@ public class VaultActivity extends AppCompatActivity {
                     tvVaultEmpty.setText("No folders found");
                     tvVaultEmpty.setVisibility(folders.isEmpty() ? View.VISIBLE : View.GONE);
                 }
-                RecyclerView.Adapter<?> cur = recycler.getAdapter();
-                if (cur instanceof FolderAdapter) {
-                    ((FolderAdapter) cur).submitList(folders);
-                } else {
-                    recycler.setAdapter(new FolderAdapter(folders, prefs, false, false, new FolderAdapter.OnFolderClick() {
-                        @Override public void onClick(FolderItem f) {
-                            openPickerFolder = f;
-                            pickedPaths.clear();
-                            renderVaultView();
-                        }
-                        @Override public void onMore(FolderItem f, View anchor) {}
-                    }));
-                }
+                attachPickerFolderAdapter(folders);
             } else {
                 tvVaultTitle.setText(openPickerFolder.name);
+                pickerFolderVideos.clear();
+                if (openPickerFolder.videos != null) {
+                    pickerFolderVideos.addAll(openPickerFolder.videos);
+                    String folderKey = PrefsManager.sortScopeKey(openPickerFolder, 0);
+                    MediaLibraryScanner.sortVideos(
+                            pickerFolderVideos,
+                            prefs.getSortMode(folderKey),
+                            prefs.isSortAsc(folderKey),
+                            prefs);
+                }
                 tvVaultEmpty.setText("No videos in this folder");
-                tvVaultEmpty.setVisibility(openPickerFolder.videos.isEmpty() ? View.VISIBLE : View.GONE);
+                tvVaultEmpty.setVisibility(pickerFolderVideos.isEmpty() ? View.VISIBLE : View.GONE);
                 updateMoveToVaultFooterButton();
                 RecyclerView.Adapter<?> cur = recycler.getAdapter();
-                if (cur instanceof VideoAdapter && ((VideoAdapter) cur).isPickerMode()) {
-                    ((VideoAdapter) cur).submitList(openPickerFolder.videos);
+                if (activeRecyclerMode == 2 && cur instanceof VideoAdapter && ((VideoAdapter) cur).isPickerMode()) {
+                    ((VideoAdapter) cur).submitList(pickerFolderVideos);
                 } else {
-                    recycler.setAdapter(new VideoAdapter(openPickerFolder.videos, pickedPaths, prefs, true, false, new VideoAdapter.OnVideoAction() {
+                    activeRecyclerMode = 2;
+                    recycler.setAdapter(new VideoAdapter(pickerFolderVideos, pickedPaths, prefs, true, false, new VideoAdapter.OnVideoAction() {
                         @Override public void onPlay(int pos) {}
                         @Override public void onMore(VideoItem item, View anchor) {}
                         @Override public void onToggleSelect(VideoItem item) {
@@ -988,7 +936,7 @@ public class VaultActivity extends AppCompatActivity {
                             else pickedPaths.add(item.path);
                             updateMoveToVaultFooterButton();
                             if (recycler.getAdapter() instanceof VideoAdapter) {
-                                ((VideoAdapter) recycler.getAdapter()).submitList(openPickerFolder.videos);
+                                ((VideoAdapter) recycler.getAdapter()).submitList(pickerFolderVideos);
                             }
                         }
                     }));
@@ -1004,96 +952,38 @@ public class VaultActivity extends AppCompatActivity {
         fabAdd.setVisibility(View.VISIBLE);
         allVaultVideos.clear();
         allVaultVideos.addAll(vault.getVaultVideos());
-        rebuildVaultFolders();
         renderVaultContentList();
     }
 
-    private void rebuildVaultFolders() {
-        LinkedHashMap<String, FolderItem> map = new LinkedHashMap<>();
-        for (VideoItem v : allVaultVideos) {
-            String fName = VaultManager.resolveVaultFolderName(v.folderName, v.path);
-            v.folderName = fName;
-            FolderItem fi = map.get(fName);
-            if (fi == null) {
-                fi = new FolderItem(fName);
-                map.put(fName, fi);
-            }
-            fi.videos.add(v);
-        }
-        vaultFolders.clear();
-        vaultFolders.addAll(map.values());
-        if (openVaultFolder != null) {
-            openVaultFolder = map.get(openVaultFolder.name);
-        }
-    }
-
     private void renderVaultContentList() {
+        tvVaultTitle.setText("Private Vault");
+        if (btnVaultViewDropdown != null) btnVaultViewDropdown.setVisibility(View.GONE);
         if (tvVaultSortLabel != null) {
             tvVaultSortLabel.setText(SortSheetHelper.shortSortLabel(vaultSortMode));
         }
-        if (tvVaultViewDrop != null) {
-            tvVaultViewDrop.setText(vaultFoldersMode ? "Folders" : "All Videos");
-        }
 
         boolean searching = vaultSearchQuery != null && !vaultSearchQuery.trim().isEmpty();
-        if (openVaultFolder != null) {
-            tvVaultTitle.setText(openVaultFolder.name);
-            if (btnVaultViewDropdown != null) btnVaultViewDropdown.setVisibility(View.GONE);
-            if (tvVaultCountSummary != null) {
-                tvVaultCountSummary.setVisibility(View.VISIBLE);
-            }
-            ArrayList<VideoItem> src = new ArrayList<>(openVaultFolder.videos);
-            MediaLibraryScanner.sortVideos(src, vaultSortMode, vaultSortAsc, prefs);
-            visibleVaultVideos.clear();
-            visibleVaultVideos.addAll(MediaLibraryScanner.filterVideos(src, vaultSearchQuery, null));
-            if (tvVaultCountSummary != null) {
-                tvVaultCountSummary.setText(visibleVaultVideos.size() + (visibleVaultVideos.size() == 1 ? " video" : " videos"));
-            }
-            tvVaultEmpty.setText(searching ? "No matching private videos" : "No videos in this folder");
-            tvVaultEmpty.setVisibility(visibleVaultVideos.isEmpty() ? View.VISIBLE : View.GONE);
-            attachVaultVideoAdapter();
-            return;
-        }
+        ArrayList<VideoItem> src = new ArrayList<>(allVaultVideos);
+        MediaLibraryScanner.sortVideos(src, vaultSortMode, vaultSortAsc, prefs);
+        visibleVaultVideos.clear();
+        visibleVaultVideos.addAll(MediaLibraryScanner.filterVideos(src, vaultSearchQuery, null));
 
-        tvVaultTitle.setText("Private Vault");
-        if (btnVaultViewDropdown != null) btnVaultViewDropdown.setVisibility(View.VISIBLE);
-        if (tvVaultCountSummary != null) tvVaultCountSummary.setVisibility(View.GONE);
-
-        if (vaultFoldersMode && !searching) {
-            sortVaultFolders(vaultFolders);
-            tvVaultEmpty.setText("No private videos yet");
-            tvVaultEmpty.setVisibility(vaultFolders.isEmpty() ? View.VISIBLE : View.GONE);
-            RecyclerView.Adapter<?> cur = recycler.getAdapter();
-            if (cur instanceof FolderAdapter) {
-                ((FolderAdapter) cur).submitList(vaultFolders);
-            } else {
-                recycler.setAdapter(new FolderAdapter(vaultFolders, prefs, false, new FolderAdapter.OnFolderClick() {
-                    @Override public void onClick(FolderItem f) {
-                        openVaultFolder = f;
-                        renderVaultContentList();
-                    }
-                    @Override public void onMore(FolderItem f, View anchor) {
-                        showVaultFolderSheet(f);
-                    }
-                }));
-            }
-        } else {
-            ArrayList<VideoItem> src = new ArrayList<>(allVaultVideos);
-            MediaLibraryScanner.sortVideos(src, vaultSortMode, vaultSortAsc, prefs);
-            visibleVaultVideos.clear();
-            visibleVaultVideos.addAll(MediaLibraryScanner.filterVideos(src, vaultSearchQuery, null));
-            tvVaultEmpty.setText(searching ? "No matching private videos" : "No private videos yet");
-            tvVaultEmpty.setVisibility(visibleVaultVideos.isEmpty() ? View.VISIBLE : View.GONE);
-            attachVaultVideoAdapter();
+        if (tvVaultCountSummary != null) {
+            tvVaultCountSummary.setVisibility(View.VISIBLE);
+            tvVaultCountSummary.setText(visibleVaultVideos.size() + (visibleVaultVideos.size() == 1 ? " video" : " videos"));
         }
+        tvVaultEmpty.setText(searching ? "No matching private videos" : "No private videos yet");
+        tvVaultEmpty.setVisibility(visibleVaultVideos.isEmpty() ? View.VISIBLE : View.GONE);
+        attachVaultVideoAdapter();
     }
 
     private void attachVaultVideoAdapter() {
         RecyclerView.Adapter<?> cur = recycler.getAdapter();
-        if (cur instanceof VideoAdapter && !((VideoAdapter) cur).isPickerMode()) {
+        if (activeRecyclerMode == 0 && cur instanceof VideoAdapter && !((VideoAdapter) cur).isPickerMode()) {
             ((VideoAdapter) cur).submitList(visibleVaultVideos);
             return;
         }
+        activeRecyclerMode = 0;
         recycler.setAdapter(new VideoAdapter(visibleVaultVideos, new HashSet<>(), prefs, false, false, new VideoAdapter.OnVideoAction() {
             @Override public void onPlay(int pos) {
                 PlaylistHolder.currentList = new ArrayList<>(visibleVaultVideos);
@@ -1107,90 +997,6 @@ public class VaultActivity extends AppCompatActivity {
             }
             @Override public void onToggleSelect(VideoItem item) {}
         }));
-    }
-
-    private void showVaultFolderSheet(FolderItem f) {
-        if (f == null) return;
-        boolean dark = prefs.isDarkMode();
-        BottomSheetDialog bs = new BottomSheetDialog(this);
-        View v = getLayoutInflater().inflate(R.layout.sheet_actions, null);
-        bs.setContentView(v);
-        UiHelper.setupBottomSheet(bs);
-        UiHelper.applyPlainSheetSurface(v, false);
-        UiHelper.capScrollHeight(v.findViewById(R.id.actionsScrollView), 0.5f);
-        View handle = v.findViewById(R.id.sheetHandle);
-        if (handle != null) handle.setBackgroundColor(NexaTheme.borderPopover(dark));
-        View div = v.findViewById(R.id.sheetHeaderDivider);
-        if (div != null) div.setBackgroundColor(NexaTheme.lineSubtle(dark));
-
-        TextView titleTv = v.findViewById(R.id.tvSheetTitle);
-        titleTv.setText(f.name);
-        titleTv.setTextColor(NexaTheme.inkPrimary(dark));
-        titleTv.setTypeface(NexaTheme.inter(this, 700));
-
-        LinearLayout c = v.findViewById(R.id.sheetContainer);
-        UiHelper.addSheetRow(this, c, bs, R.drawable.ic_play, "Play Folder", null, false, () -> {
-            if (f.videos.isEmpty()) return;
-            ArrayList<VideoItem> list = new ArrayList<>(f.videos);
-            MediaLibraryScanner.sortVideos(list, vaultSortMode, vaultSortAsc, prefs);
-            PlaylistHolder.currentList = list;
-            PlaylistHolder.currentIndex = 0;
-            PlaylistHolder.startInBg = false;
-            startActivity(new Intent(VaultActivity.this, PlayerActivity.class));
-            overridePendingTransition(R.anim.player_fade_in, 0);
-        });
-        UiHelper.addSheetRow(this, c, bs, R.drawable.ic_vault, "Unlock & Restore Folder", null, false, () -> {
-            AlertDialog waitDlg = showWaitDialog("Unlocking", "Restoring folder...");
-            vaultBgExec.execute(() -> {
-                int ok = 0;
-                String lastRelocated = null;
-                for (VideoItem vi : new ArrayList<>(f.videos)) {
-                    VaultManager.RestoreResult res = vault.restoreFromVaultDetailed(vi);
-                    if (res.success) {
-                        ok++;
-                        if (res.relocated && res.displayPath != null) lastRelocated = res.displayPath;
-                    }
-                }
-                final int restored = ok;
-                final String relocatedDir = lastRelocated;
-                runOnUiThread(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    if (waitDlg.isShowing()) waitDlg.dismiss();
-                    MainActivity.markLibraryDirty();
-                    if (restored > 0) {
-                        Toast.makeText(VaultActivity.this,
-                                relocatedDir != null ? ("Restored " + restored + " video(s) to " + relocatedDir)
-                                        : ("Restored " + restored + " video(s)"),
-                                Toast.LENGTH_SHORT).show();
-                    } else {
-                        Toast.makeText(VaultActivity.this, "Unable to restore folder", Toast.LENGTH_SHORT).show();
-                    }
-                    renderVaultView();
-                });
-            });
-        });
-        UiHelper.addSheetRow(this, c, bs, R.drawable.ic_delete, "Delete Folder Permanently", null, true, () -> {
-            UiHelper.showDialog(UiHelper.dialogBuilder(this)
-                    .setTitle("Delete Folder")
-                    .setMessage("Permanently delete " + f.videos.size() + " private video(s) in " + f.name + "?")
-                    .setPositiveButton("Delete", (d, w) -> {
-                        AlertDialog waitDlg = showWaitDialog("Deleting", "Removing private videos...");
-                        ArrayList<String> names = new ArrayList<>();
-                        for (VideoItem vi : f.videos) {
-                            if (vi != null && vi.vaultFileName != null) names.add(vi.vaultFileName);
-                        }
-                        vaultBgExec.execute(() -> {
-                            vault.deleteVaultByFileNames(names);
-                            runOnUiThread(() -> {
-                                if (isFinishing() || isDestroyed()) return;
-                                if (waitDlg.isShowing()) waitDlg.dismiss();
-                                renderVaultView();
-                            });
-                        });
-                    })
-                    .setNegativeButton("Cancel", null));
-        });
-        bs.show();
     }
 
     private void showVaultVideoSheet(VideoItem item) {
@@ -1230,7 +1036,7 @@ public class VaultActivity extends AppCompatActivity {
             overridePendingTransition(R.anim.player_fade_in, 0);
         });
         UiHelper.addSheetRow(this, c, bs, R.drawable.ic_vault, "Unlock & Restore", null, false, () -> {
-            AlertDialog waitDlg = showWaitDialog("Unlocking", "Restoring...");
+            AlertDialog waitDlg = showWaitDialog("Unlocking", "Restoring to " + VaultManager.RESTORE_FOLDER_NAME + "...");
             vaultBgExec.execute(() -> {
                 VaultManager.RestoreResult res = vault.restoreFromVaultDetailed(item);
                 runOnUiThread(() -> {
@@ -1238,9 +1044,7 @@ public class VaultActivity extends AppCompatActivity {
                     if (waitDlg.isShowing()) waitDlg.dismiss();
                     MainActivity.markLibraryDirty();
                     if (res.success) {
-                        Toast.makeText(VaultActivity.this,
-                                res.relocated && res.displayPath != null ? ("Restored to " + res.displayPath) : "Restored from Vault",
-                                Toast.LENGTH_SHORT).show();
+                        Toast.makeText(VaultActivity.this, "Restored to " + VaultManager.RESTORE_FOLDER_NAME, Toast.LENGTH_SHORT).show();
                     } else {
                         Toast.makeText(VaultActivity.this, "Unable to restore file", Toast.LENGTH_SHORT).show();
                     }
@@ -1268,43 +1072,13 @@ public class VaultActivity extends AppCompatActivity {
         bs.show();
     }
 
-    private void sortVaultFolders(ArrayList<FolderItem> list) {
-        final int normSort = FileManagerHelper.normalizeSortCriteria(vaultSortMode);
-        Collections.sort(list, (a, b) -> {
-            int c;
-            switch (normSort) {
-                case MediaLibraryScanner.SORT_DATE_MOD: {
-                    long ma = 0L, mb = 0L;
-                    for (VideoItem v : a.videos) ma = Math.max(ma, Math.max(v.dateModified, v.dateAdded));
-                    for (VideoItem v : b.videos) mb = Math.max(mb, Math.max(v.dateModified, v.dateAdded));
-                    c = Long.compare(ma, mb);
-                    break;
-                }
-                case MediaLibraryScanner.SORT_SIZE: {
-                    long sa = 0L, sb = 0L;
-                    for (VideoItem v : a.videos) sa += v.size;
-                    for (VideoItem v : b.videos) sb += v.size;
-                    c = Long.compare(sa, sb);
-                    break;
-                }
-                default:
-                    c = a.name.compareToIgnoreCase(b.name);
-                    break;
-            }
-            if (c == 0 && normSort != MediaLibraryScanner.SORT_NAME) {
-                c = a.name.compareToIgnoreCase(b.name);
-            }
-            return vaultSortAsc ? c : -c;
-        });
-    }
-
     private void encryptSelected() {
         if (pickedPaths.isEmpty() || openPickerFolder == null) {
             Toast.makeText(this, "Select videos first", Toast.LENGTH_SHORT).show();
             return;
         }
         ArrayList<VideoItem> targets = new ArrayList<>();
-        for (VideoItem v : openPickerFolder.videos) {
+        for (VideoItem v : pickerFolderVideos) {
             if (v != null && v.path != null && pickedPaths.contains(v.path)) targets.add(v);
         }
         if (targets.isEmpty()) return;
@@ -1446,9 +1220,6 @@ public class VaultActivity extends AppCompatActivity {
             else { inPickerFolders = false; renderVaultView(); }
         } else if (unlocked && vaultSearchDrawerContainer != null && vaultSearchDrawerContainer.getVisibility() == View.VISIBLE) {
             closeVaultSearch();
-        } else if (unlocked && openVaultFolder != null) {
-            openVaultFolder = null;
-            renderVaultContentList();
         } else {
             super.onBackPressed();
         }
