@@ -12,6 +12,7 @@ import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.text.method.PasswordTransformationMethod;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -651,69 +652,186 @@ public class VaultActivity extends AppCompatActivity {
         }
     }
 
-    private void showRecoverySetupDialog(boolean initialSetup, final String pendingPin) {
-        boolean dark = prefs.isDarkMode();
+    private EditText addRecoveryInputRow(LinearLayout parent, String hint, boolean dark, int accent, int topMarginDp) {
         int inkPrimary = NexaTheme.inkPrimary(dark);
         int inkSecondary = NexaTheme.inkSecondary(dark);
 
-        LinearLayout container = new LinearLayout(this);
-        container.setOrientation(LinearLayout.VERTICAL);
-        int pad = UiHelper.dp(this, 20);
-        container.setPadding(pad, UiHelper.dp(this, 10), pad, UiHelper.dp(this, 4));
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(NexaTheme.roundedStrokeShape(
+                NexaTheme.pillBg(dark),
+                NexaTheme.borderPopover(dark),
+                UiHelper.dp(this, 1),
+                UiHelper.dp(this, 14)));
+        row.setPadding(UiHelper.dp(this, 14), UiHelper.dp(this, 2), UiHelper.dp(this, 4), UiHelper.dp(this, 2));
+
+        EditText et = new EditText(this);
+        et.setHint(hint);
+        et.setBackground(null);
+        et.setSingleLine(true);
+        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        et.setTransformationMethod(PasswordTransformationMethod.getInstance());
+        et.setTextColor(inkPrimary);
+        et.setHintTextColor(inkSecondary);
+        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        et.setTypeface(NexaTheme.inter(this, 500));
+        et.setPadding(0, UiHelper.dp(this, 11), UiHelper.dp(this, 6), UiHelper.dp(this, 11));
+        row.addView(et, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        ImageView eye = new ImageView(this);
+        eye.setImageResource(R.drawable.ic_eye_outline);
+        eye.setImageTintList(ColorStateList.valueOf(inkSecondary));
+        eye.setContentDescription("Show recovery key");
+        int iconPad = UiHelper.dp(this, 10);
+        eye.setPadding(iconPad, iconPad, iconPad, iconPad);
+        TypedValue tvAttr = new TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tvAttr, true)) {
+            eye.setBackgroundResource(tvAttr.resourceId);
+        }
+        final boolean[] visible = {false};
+        eye.setOnClickListener(v -> {
+            visible[0] = !visible[0];
+            int sel = et.getSelectionEnd();
+            et.setTransformationMethod(visible[0] ? null : PasswordTransformationMethod.getInstance());
+            eye.setImageTintList(ColorStateList.valueOf(visible[0] ? accent : inkSecondary));
+            eye.setContentDescription(visible[0] ? "Hide recovery key" : "Show recovery key");
+            int len = et.getText() != null ? et.getText().length() : 0;
+            et.setSelection(sel >= 0 ? Math.min(sel, len) : len);
+        });
+        row.addView(eye, new LinearLayout.LayoutParams(UiHelper.dp(this, 42), UiHelper.dp(this, 42)));
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = UiHelper.dp(this, topMarginDp);
+        parent.addView(row, lp);
+        return et;
+    }
+
+    private void showRecoverySetupDialog(boolean initialSetup, final String pendingPin) {
+        boolean dark = prefs.isDarkMode();
+        int accent = prefs.getAccentColor();
+        int inkPrimary = NexaTheme.inkPrimary(dark);
+        int inkSecondary = NexaTheme.inkSecondary(dark);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(UiHelper.dp(this, 24), UiHelper.dp(this, 24), UiHelper.dp(this, 24), UiHelper.dp(this, 22));
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(initialSetup ? "Set Recovery Key" : (vault.hasRecoverySecret() ? "Change Recovery Key" : "Set Recovery Key"));
+        tvTitle.setTextColor(inkPrimary);
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
+        tvTitle.setTypeface(NexaTheme.inter(this, 700));
+        root.addView(tvTitle);
 
         TextView hintMsg = new TextView(this);
-        hintMsg.setText("Create a Recovery Password or PIN (at least 4 characters). You will need it if you ever forget your Vault PIN.");
+        hintMsg.setText("Create a Recovery Key (at least 4 characters). You will need it if you ever forget your Vault PIN.");
         hintMsg.setTextColor(inkSecondary);
-        hintMsg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        hintMsg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         hintMsg.setTypeface(NexaTheme.inter(this, 400));
-        container.addView(hintMsg);
+        hintMsg.setLineSpacing(UiHelper.dp(this, 2f), 1.2f);
+        LinearLayout.LayoutParams msgLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        msgLp.topMargin = UiHelper.dp(this, 8);
+        root.addView(hintMsg, msgLp);
 
-        EditText etRec1 = new EditText(this);
-        etRec1.setHint("Recovery Password / PIN");
-        etRec1.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        etRec1.setTextColor(inkPrimary);
-        etRec1.setHintTextColor(inkSecondary);
-        etRec1.setTypeface(NexaTheme.inter(this, 500));
-        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp1.topMargin = UiHelper.dp(this, 12);
-        container.addView(etRec1, lp1);
+        EditText etRec1 = addRecoveryInputRow(root, "Recovery Key / PIN", dark, accent, 16);
+        EditText etRec2 = addRecoveryInputRow(root, "Confirm Recovery Key / PIN", dark, accent, 10);
 
-        EditText etRec2 = new EditText(this);
-        etRec2.setHint("Confirm Recovery Password / PIN");
-        etRec2.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        etRec2.setTextColor(inkPrimary);
-        etRec2.setHintTextColor(inkSecondary);
-        etRec2.setTypeface(NexaTheme.inter(this, 500));
-        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp2.topMargin = UiHelper.dp(this, 8);
-        container.addView(etRec2, lp2);
+        TextView tvError = new TextView(this);
+        tvError.setTextColor(0xFFF43F5E);
+        tvError.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tvError.setTypeface(NexaTheme.inter(this, 500));
+        tvError.setVisibility(View.GONE);
+        LinearLayout.LayoutParams errLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        errLp.topMargin = UiHelper.dp(this, 8);
+        root.addView(tvError, errLp);
 
-        AlertDialog.Builder b = UiHelper.dialogBuilder(this)
-                .setTitle(initialSetup ? "Set Recovery Password" : (vault.hasRecoverySecret() ? "Change Recovery Password" : "Set Recovery Password"))
-                .setView(container)
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = UiHelper.dp(this, 20);
+
+        AlertDialog dlg = UiHelper.dialogBuilder(this)
+                .setView(root)
                 .setCancelable(!initialSetup)
-                .setPositiveButton("Save", null)
-                .setNegativeButton("Cancel", (d, w) -> {
-                    if (initialSetup) {
-                        firstPin = "";
-                        pinMode = "create";
-                        tvPinPrompt.setText("Create 4-Digit PIN");
-                        setHiddenPinValue("");
-                        Toast.makeText(this, "Recovery password is required to finish setup", Toast.LENGTH_SHORT).show();
-                        focusNativePinKeyboard();
-                    }
-                });
+                .create();
 
-        AlertDialog dlg = UiHelper.showDialog(b);
-        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        float pillRadius = UiHelper.dp(this, 22);
+        TextView btnCancel = new TextView(this);
+        btnCancel.setId(android.R.id.button2);
+        btnCancel.setText("Cancel");
+        btnCancel.setTextColor(inkSecondary);
+        btnCancel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        btnCancel.setTypeface(NexaTheme.inter(this, 600));
+        btnCancel.setGravity(Gravity.CENTER);
+        btnCancel.setSingleLine(true);
+        btnCancel.setIncludeFontPadding(false);
+        btnCancel.setMinWidth(UiHelper.dp(this, 100));
+        btnCancel.setPadding(UiHelper.dp(this, 20), 0, UiHelper.dp(this, 20), 0);
+        btnCancel.setBackground(NexaTheme.roundedStrokeShape(
+                Color.TRANSPARENT, NexaTheme.borderPopover(dark), UiHelper.dp(this, 1), pillRadius));
+        btnCancel.setOnClickListener(v -> {
+            dlg.dismiss();
+            if (initialSetup) {
+                firstPin = "";
+                pinMode = "create";
+                tvPinPrompt.setText("Create 4-Digit PIN");
+                setHiddenPinValue("");
+                Toast.makeText(this, "Recovery key is required to finish setup", Toast.LENGTH_SHORT).show();
+                focusNativePinKeyboard();
+            }
+        });
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, UiHelper.dp(this, 44));
+        clp.setMarginEnd(UiHelper.dp(this, 10));
+        btnRow.addView(btnCancel, clp);
+
+        TextView btnSave = new TextView(this);
+        btnSave.setId(android.R.id.button1);
+        btnSave.setText("Save");
+        btnSave.setTextColor(0xFFFFFFFF);
+        btnSave.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        btnSave.setTypeface(NexaTheme.inter(this, 700));
+        btnSave.setGravity(Gravity.CENTER);
+        btnSave.setSingleLine(true);
+        btnSave.setIncludeFontPadding(false);
+        btnSave.setMinWidth(UiHelper.dp(this, 100));
+        btnSave.setPadding(UiHelper.dp(this, 22), 0, UiHelper.dp(this, 22), 0);
+        btnSave.setBackground(NexaTheme.roundedShape(accent, pillRadius));
+        btnRow.addView(btnSave, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, UiHelper.dp(this, 44)));
+
+        root.addView(btnRow, rlp);
+        UiHelper.showDialog(new AlertDialog.Builder(this, R.style.NexaDialogTheme) {
+            @Override public AlertDialog create() { return dlg; }
+        });
+
+        TextWatcher clearErrWatcher = new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (tvError.getVisibility() == View.VISIBLE) tvError.setVisibility(View.GONE);
+            }
+            @Override public void afterTextChanged(Editable s) {}
+        };
+        etRec1.addTextChangedListener(clearErrWatcher);
+        etRec2.addTextChangedListener(clearErrWatcher);
+
+        btnSave.setOnClickListener(v -> {
             String s1 = etRec1.getText() != null ? etRec1.getText().toString().trim() : "";
             String s2 = etRec2.getText() != null ? etRec2.getText().toString().trim() : "";
             if (s1.length() < 4) {
-                Toast.makeText(this, "Enter at least 4 characters", Toast.LENGTH_SHORT).show();
+                tvError.setText("Enter at least 4 characters.");
+                tvError.setVisibility(View.VISIBLE);
                 return;
             }
             if (!s1.equals(s2)) {
-                Toast.makeText(this, "Recovery passwords do not match", Toast.LENGTH_SHORT).show();
+                tvError.setText("Recovery keys do not match.");
+                tvError.setVisibility(View.VISIBLE);
                 return;
             }
             dlg.dismiss();
@@ -726,7 +844,7 @@ public class VaultActivity extends AppCompatActivity {
                 runOnUiThread(() -> {
                     verifyingPin = false;
                     if (isFinishing() || isDestroyed()) return;
-                    Toast.makeText(this, initialSetup ? "Vault PIN & Recovery Password saved" : "Recovery Password updated", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, initialSetup ? "Vault PIN & Recovery Key saved" : "Recovery Key updated", Toast.LENGTH_SHORT).show();
                     if (initialSetup && !unlocked) {
                         unlockSuccess();
                     }
@@ -737,41 +855,109 @@ public class VaultActivity extends AppCompatActivity {
 
     private void showRecoveryVerifyDialog() {
         boolean dark = prefs.isDarkMode();
+        int accent = prefs.getAccentColor();
         int inkPrimary = NexaTheme.inkPrimary(dark);
         int inkSecondary = NexaTheme.inkSecondary(dark);
 
-        LinearLayout container = new LinearLayout(this);
-        container.setOrientation(LinearLayout.VERTICAL);
-        int pad = UiHelper.dp(this, 20);
-        container.setPadding(pad, UiHelper.dp(this, 10), pad, UiHelper.dp(this, 4));
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(UiHelper.dp(this, 24), UiHelper.dp(this, 24), UiHelper.dp(this, 24), UiHelper.dp(this, 22));
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText("Recover Vault PIN");
+        tvTitle.setTextColor(inkPrimary);
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
+        tvTitle.setTypeface(NexaTheme.inter(this, 700));
+        root.addView(tvTitle);
 
         TextView msg = new TextView(this);
-        msg.setText("Enter your Recovery Password to reset your Vault PIN.");
+        msg.setText("Enter your Recovery Key to reset your Vault PIN.");
         msg.setTextColor(inkSecondary);
-        msg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        msg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         msg.setTypeface(NexaTheme.inter(this, 400));
-        container.addView(msg);
+        msg.setLineSpacing(UiHelper.dp(this, 2f), 1.2f);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.topMargin = UiHelper.dp(this, 8);
+        root.addView(msg, mlp);
 
-        EditText etRec = new EditText(this);
-        etRec.setHint("Recovery Password / PIN");
-        etRec.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        etRec.setTextColor(inkPrimary);
-        etRec.setHintTextColor(inkSecondary);
-        etRec.setTypeface(NexaTheme.inter(this, 500));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = UiHelper.dp(this, 12);
-        container.addView(etRec, lp);
+        EditText etRec = addRecoveryInputRow(root, "Recovery Key / PIN", dark, accent, 16);
 
-        AlertDialog dlg = UiHelper.showDialog(UiHelper.dialogBuilder(this)
-                .setTitle("Recover Vault PIN")
-                .setView(container)
-                .setPositiveButton("Verify", null)
-                .setNegativeButton("Cancel", null));
+        TextView tvError = new TextView(this);
+        tvError.setTextColor(0xFFF43F5E);
+        tvError.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tvError.setTypeface(NexaTheme.inter(this, 500));
+        tvError.setVisibility(View.GONE);
+        LinearLayout.LayoutParams errLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        errLp.topMargin = UiHelper.dp(this, 8);
+        root.addView(tvError, errLp);
 
-        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = UiHelper.dp(this, 20);
+
+        AlertDialog dlg = UiHelper.dialogBuilder(this)
+                .setView(root)
+                .setCancelable(true)
+                .create();
+
+        float pillRadius = UiHelper.dp(this, 22);
+        TextView btnCancel = new TextView(this);
+        btnCancel.setId(android.R.id.button2);
+        btnCancel.setText("Cancel");
+        btnCancel.setTextColor(inkSecondary);
+        btnCancel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        btnCancel.setTypeface(NexaTheme.inter(this, 600));
+        btnCancel.setGravity(Gravity.CENTER);
+        btnCancel.setSingleLine(true);
+        btnCancel.setIncludeFontPadding(false);
+        btnCancel.setMinWidth(UiHelper.dp(this, 100));
+        btnCancel.setPadding(UiHelper.dp(this, 20), 0, UiHelper.dp(this, 20), 0);
+        btnCancel.setBackground(NexaTheme.roundedStrokeShape(
+                Color.TRANSPARENT, NexaTheme.borderPopover(dark), UiHelper.dp(this, 1), pillRadius));
+        btnCancel.setOnClickListener(v -> dlg.dismiss());
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, UiHelper.dp(this, 44));
+        clp.setMarginEnd(UiHelper.dp(this, 10));
+        btnRow.addView(btnCancel, clp);
+
+        TextView btnVerify = new TextView(this);
+        btnVerify.setId(android.R.id.button1);
+        btnVerify.setText("Verify");
+        btnVerify.setTextColor(0xFFFFFFFF);
+        btnVerify.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        btnVerify.setTypeface(NexaTheme.inter(this, 700));
+        btnVerify.setGravity(Gravity.CENTER);
+        btnVerify.setSingleLine(true);
+        btnVerify.setIncludeFontPadding(false);
+        btnVerify.setMinWidth(UiHelper.dp(this, 100));
+        btnVerify.setPadding(UiHelper.dp(this, 22), 0, UiHelper.dp(this, 22), 0);
+        btnVerify.setBackground(NexaTheme.roundedShape(accent, pillRadius));
+        btnRow.addView(btnVerify, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, UiHelper.dp(this, 44)));
+
+        root.addView(btnRow, rlp);
+        UiHelper.showDialog(new AlertDialog.Builder(this, R.style.NexaDialogTheme) {
+            @Override public AlertDialog create() { return dlg; }
+        });
+
+        etRec.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (tvError.getVisibility() == View.VISIBLE) tvError.setVisibility(View.GONE);
+            }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+
+        btnVerify.setOnClickListener(v -> {
             String rec = etRec.getText() != null ? etRec.getText().toString().trim() : "";
             if (rec.isEmpty()) {
-                Toast.makeText(this, "Enter recovery password", Toast.LENGTH_SHORT).show();
+                tvError.setText("Enter your recovery key.");
+                tvError.setVisibility(View.VISIBLE);
                 return;
             }
             vaultBgExec.execute(() -> {
@@ -793,7 +979,8 @@ public class VaultActivity extends AppCompatActivity {
                         tvPinPrompt.setText("Create New 4-Digit PIN");
                         focusNativePinKeyboard();
                     } else {
-                        Toast.makeText(this, "Incorrect recovery password", Toast.LENGTH_SHORT).show();
+                        tvError.setText("Incorrect recovery key.");
+                        tvError.setVisibility(View.VISIBLE);
                     }
                 });
             });
@@ -922,13 +1109,11 @@ public class VaultActivity extends AppCompatActivity {
 
     private void updateVaultSelectAllUi() {
         if (btnVaultSelectAll == null) return;
-        boolean pickerShow = unlocked && inPickerFolders && openPickerFolder != null && !pickerFolderVideos.isEmpty();
-        boolean vaultShow = unlocked && !inPickerFolders && !visibleVaultVideos.isEmpty();
-        boolean show = pickerShow || vaultShow;
+        boolean show = unlocked && inPickerFolders && openPickerFolder != null && !pickerFolderVideos.isEmpty();
         btnVaultSelectAll.setVisibility(show ? View.VISIBLE : View.GONE);
         if (show) {
             boolean dark = prefs.isDarkMode();
-            boolean allSel = pickerShow ? isAllPickerVideosSelected() : isAllVaultVideosSelected();
+            boolean allSel = isAllPickerVideosSelected();
             int tint = allSel ? prefs.getAccentColor() : NexaTheme.inkPrimary(dark);
             btnVaultSelectAll.setImageTintList(ColorStateList.valueOf(tint));
         }
@@ -1046,11 +1231,11 @@ public class VaultActivity extends AppCompatActivity {
         ArrayList<VideoItem> targets = getSelectedVaultVideos();
         if (targets.isEmpty()) return;
         String msg = targets.size() == 1
-                ? "Delete \"" + targets.get(0).title + "\" permanently from Private Vault?"
-                : "Delete " + targets.size() + " selected videos permanently from Private Vault?";
+                ? "1 file will be permanently deleted from Private Vault."
+                : targets.size() + " files will be permanently deleted from Private Vault.";
         UiHelper.showConfirmPillDialog(
                 this, prefs,
-                "Delete Permanently",
+                "Delete",
                 msg,
                 "Delete", true, () -> {
                     AlertDialog waitDlg = showWaitDialog("Deleting", "Removing selected private videos...");
@@ -1313,8 +1498,8 @@ public class VaultActivity extends AppCompatActivity {
         UiHelper.addSheetRow(this, c, bs, R.drawable.ic_delete, "Delete Permanently", null, true, () -> {
             UiHelper.showConfirmPillDialog(
                     this, prefs,
-                    "Delete Permanently",
-                    "Delete \"" + item.title + "\" permanently from Private Vault?",
+                    "Delete",
+                    "1 file will be permanently deleted from Private Vault.",
                     "Delete", true, () -> {
                         AlertDialog waitDlg = showWaitDialog("Deleting", "Removing private video...");
                         vaultBgExec.execute(() -> {

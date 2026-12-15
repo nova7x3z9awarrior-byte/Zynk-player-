@@ -1060,7 +1060,15 @@ public class VaultManager {
 
     public void deleteVaultItem(VideoItem item) {
         if (item == null || item.vaultFileName == null) return;
+        evictCachedThumb(item);
         deleteVaultByFileName(item.vaultFileName);
+    }
+
+    private void evictCachedThumb(@Nullable VideoItem item) {
+        if (item == null || item.vaultFileName == null || item.vaultFileName.isEmpty()) return;
+        String key = VideoAdapter.vaultThumbnailCacheKey(item.vaultFileName, item.size, item.dateModified);
+        VideoAdapter.invalidateThumbnail(key);
+        ThumbnailCache.removeFromDisk(context, key);
     }
 
     public void deleteVaultByFileName(@Nullable String vaultFileName) {
@@ -1134,7 +1142,14 @@ public class VaultManager {
                 JSONArray next = new JSONArray();
                 for (int i = 0; i < arr.length(); i++) {
                     JSONObject obj = arr.getJSONObject(i);
-                    if (!encNames.contains(obj.optString("vaultFile"))) next.put(obj);
+                    String vf = obj.optString("vaultFile");
+                    if (encNames.contains(vf)) {
+                        String key = VideoAdapter.vaultThumbnailCacheKey(vf, obj.optLong("size"), obj.optLong("date"));
+                        VideoAdapter.invalidateThumbnail(key);
+                        ThumbnailCache.removeFromDisk(context, key);
+                    } else {
+                        next.put(obj);
+                    }
                 }
                 prefs.edit().putString("vault_meta", next.toString()).commit();
             } catch (Exception ignored) {}

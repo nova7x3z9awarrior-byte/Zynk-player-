@@ -2188,19 +2188,31 @@ public class MainActivity extends AppCompatActivity {
             });
         }
         UiHelper.addSheetRow(this, c, bs, R.drawable.ic_share, "Share", null, false, () -> shareMultiple(f.videos));
-        UiHelper.addSheetRow(this, c, bs, R.drawable.ic_delete, "Delete files", null, true, () -> UiHelper.showConfirmPillDialog(
+        int folderFileCount = f.videos != null ? f.videos.size() : 0;
+        String folderDeleteMsg = folderFileCount == 1
+                ? "1 file will be permanently deleted from your device."
+                : folderFileCount + " files will be permanently deleted from your device.";
+        UiHelper.addSheetRow(this, c, bs, R.drawable.ic_delete, "Delete folder", null, true, () -> UiHelper.showConfirmPillDialog(
                 this, prefs,
-                "Delete Folder Media",
-                "Delete all " + f.videos.size() + " files in " + f.name + "?",
+                "Delete",
+                folderDeleteMsg,
                 "Delete", true, () -> {
                     ArrayList<VideoItem> targets = new ArrayList<>(f.videos);
-                    AlertDialog waitDlg = showWaitDialog("Deleting...", "Removing files in " + f.name + "...");
+                    File folderDir = FileManagerHelper.resolveFolderDirectory(f);
+                    AlertDialog waitDlg = showWaitDialog("Deleting...", "Removing " + f.name + "...");
                     scanExec.execute(() -> {
                         int okCount = 0;
                         final ArrayList<VideoItem> failedTargets = new ArrayList<>();
                         for (VideoItem vi : targets) {
                             if (FileManagerHelper.deleteVideoFromDevice(this, vi)) okCount++;
                             else failedTargets.add(vi);
+                        }
+                        if (failedTargets.isEmpty() && folderDir != null && folderDir.isDirectory()) {
+                            File[] rem = folderDir.listFiles();
+                            if (rem == null || rem.length == 0) {
+                                //noinspection ResultOfMethodCallIgnored
+                                folderDir.delete();
+                            }
                         }
                         final int finalOk = okCount;
                         mainHandler.post(() -> {
@@ -2220,12 +2232,15 @@ public class MainActivity extends AppCompatActivity {
         bs.show();
     }
 
-    private void confirmMoveToVault(String message, Runnable onConfirm) {
+    private void confirmMoveToVault(int videoCount, Runnable onConfirm) {
+        String msg = videoCount <= 1
+                ? "1 video will be moved to Private Vault, which is only accessible to you."
+                : videoCount + " videos will be moved to Private Vault, which is only accessible to you.";
         UiHelper.showConfirmPillDialog(
                 this, prefs,
-                "Move to Vault",
-                message,
-                "Move to Vault",
+                "Move to Private Vault",
+                msg,
+                "Move",
                 false,
                 onConfirm);
     }
@@ -2411,8 +2426,7 @@ public class MainActivity extends AppCompatActivity {
         }
         UiHelper.addSheetRow(this, c, bs, R.drawable.ic_vault, "Move to Vault", null, false, () -> {
             if (!vaultManager.hasPin()) { startActivity(new Intent(this, VaultActivity.class)); return; }
-            String name = item.title == null ? "this video" : item.title;
-            confirmMoveToVault("Move \"" + name + "\" to Private Vault?", () -> {
+            confirmMoveToVault(1, () -> {
                 ArrayList<VideoItem> list = new ArrayList<>(1);
                 list.add(item);
                 moveVideosToVault(list);
@@ -2436,7 +2450,7 @@ public class MainActivity extends AppCompatActivity {
         UiHelper.addSheetRow(this, c, bs, R.drawable.ic_delete, "Delete", null, true, () -> UiHelper.showConfirmPillDialog(
                 this, prefs,
                 "Delete",
-                "Delete " + item.title + "?",
+                "1 file will be permanently deleted from your device.",
                 "Delete", true, () -> {
                     if (deleteMediaItem(item)) { markLibraryDirty(); loadVideos(false); }
                     else {
@@ -2714,10 +2728,7 @@ public class MainActivity extends AppCompatActivity {
             if (!vaultManager.hasPin()) { startActivity(new Intent(this, VaultActivity.class)); return; }
             ArrayList<VideoItem> targets = getSelectedTargetVideos();
             if (targets.isEmpty()) return;
-            String msg = !selectedFolderNames.isEmpty()
-                    ? "Move all " + targets.size() + " video(s) from " + selectedFolderNames.size() + " selected folder(s) to Private Vault?"
-                    : "Move " + targets.size() + " selected video(s) to Private Vault?";
-            confirmMoveToVault(msg, () -> {
+            confirmMoveToVault(targets.size(), () -> {
                 clearSelections();
                 moveVideosToVault(targets);
             });
@@ -2726,12 +2737,12 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnActionDelete).setOnClickListener(v -> {
             ArrayList<VideoItem> targets = getSelectedTargetVideos();
             if (targets.isEmpty()) return;
-            String msg = !selectedFolderNames.isEmpty()
-                    ? "Delete all " + targets.size() + " videos in " + selectedFolderNames.size() + " selected folder(s)?"
-                    : "Delete " + targets.size() + " selected item" + (targets.size() == 1 ? "?" : "s?");
+            String msg = targets.size() == 1
+                    ? "1 file will be permanently deleted from your device."
+                    : targets.size() + " files will be permanently deleted from your device.";
             UiHelper.showConfirmPillDialog(
                     this, prefs,
-                    "Delete Selected",
+                    "Delete",
                     msg,
                     "Delete", true, () -> {
                         AlertDialog waitDlg = showWaitDialog("Deleting...", "Removing selected files...");

@@ -789,6 +789,69 @@ class ZynkUpgradeRobolectricTest {
         assertEquals("/storage/emulated/0/Movies/normal.mp4", VideoAdapter.selectionKey(normalItem))
     }
 
+    @Test
+    fun launcherSplashDialogsAndVaultPolish_matchSpec() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val pm = PrefsManager(ctx)
+        val themedCtx = android.view.ContextThemeWrapper(ctx, R.style.AppTheme)
+
+        fun readResFile(rel: String): String = listOf(File("src/main/$rel"), File("app/src/main/$rel")).first { it.exists() }.readText()
+
+        // 1. Launcher background matches new logo background (#222222) and splash uses sheet surface color (@color/nexa_surface_elevated)
+        val launcherBgXml = readResFile("res/drawable/ic_launcher_bg.xml")
+        assertTrue(launcherBgXml.contains("#222222"))
+        val launcherFgXml = readResFile("res/drawable/ic_launcher_fg.xml")
+        assertTrue(launcherFgXml.contains("zynk_launcher_icon"))
+
+        val splashXml = readResFile("res/drawable/bg_launch_splash.xml")
+        assertTrue(splashXml.contains("@color/nexa_surface_elevated"))
+        assertTrue(splashXml.contains("@drawable/ic_launcher_splash_art"))
+
+        val v31StylesXml = readResFile("res/values-v31/styles.xml")
+        assertTrue(v31StylesXml.contains("@color/nexa_surface_elevated"))
+        assertTrue(v31StylesXml.contains("@drawable/ic_launcher_splash_art"))
+
+        // 2. Dialog rounded drawable has NO stroke border
+        val dialogBgXml = readResFile("res/drawable/bg_dialog_rounded.xml")
+        assertFalse("Dialog background must not have edge stroke", dialogBgXml.contains("<stroke"))
+
+        // 3. Bottom-anchored pill dialog layout & centered button labels
+        val act = org.robolectric.Robolectric.buildActivity(androidx.appcompat.app.AppCompatActivity::class.java).create().get()
+        act.setTheme(R.style.AppTheme)
+        val moveDlg = UiHelper.showConfirmPillDialog(
+            act,
+            pm,
+            "Move to Private Vault",
+            "1 video will be moved to Private Vault, which is only accessible to you.",
+            "Move",
+            false
+        ) {}
+        val btnMove = moveDlg.findViewById<android.widget.TextView>(android.R.id.button1)!!
+        val btnMoveCancel = moveDlg.findViewById<android.widget.TextView>(android.R.id.button2)!!
+        assertEquals("Move", btnMove.text.toString())
+        assertEquals("Cancel", btnMoveCancel.text.toString())
+        assertEquals(android.view.Gravity.CENTER, btnMove.gravity and android.view.Gravity.CENTER)
+        assertEquals(android.view.Gravity.CENTER, btnMoveCancel.gravity and android.view.Gravity.CENTER)
+        moveDlg.dismiss()
+
+        // 4. Verify folder delete label, warning strings, Vault thumbnails & recovery key UI polish in sources
+        val srcDir = listOf(File("src/main/java/com/nexaplay/video"), File("app/src/main/java/com/nexaplay/video")).first { it.isDirectory }
+        val mainSrc = File(srcDir, "MainActivity.java").readText()
+        assertTrue(mainSrc.contains("\"Delete folder\""))
+        assertFalse(mainSrc.contains("\"Delete files\""))
+        assertTrue(mainSrc.contains("files will be permanently deleted from your device."))
+        assertTrue(mainSrc.contains("will be moved to Private Vault, which is only accessible to you."))
+
+        val adaptersSrc = File(srcDir, "Adapters.java").readText()
+        assertTrue(adaptersSrc.contains("vaultThumbnailCacheKey("))
+        assertTrue(adaptersSrc.contains("openMediaDataSource(item)"))
+
+        val vaultSrc = File(srcDir, "VaultActivity.java").readText()
+        assertTrue(vaultSrc.contains("addRecoveryInputRow("))
+        assertTrue(vaultSrc.contains("R.drawable.ic_eye_outline"))
+        assertTrue(vaultSrc.contains("boolean show = unlocked && inPickerFolders && openPickerFolder != null && !pickerFolderVideos.isEmpty();"))
+    }
+
     private fun containsSlice(haystack: ByteArray, needle: ByteArray): Boolean {
         if (needle.isEmpty() || haystack.size < needle.size) return false
         outer@ for (i in 0..(haystack.size - needle.size)) {

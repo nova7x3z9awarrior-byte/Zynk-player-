@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.os.Build;
 import android.util.TypedValue;
 import android.view.ContextThemeWrapper;
@@ -58,11 +59,9 @@ final class UiHelper {
             Context ctx = dlg.getContext();
             boolean dark = isDark(ctx);
             int accent = accent(ctx);
-            w.setBackgroundDrawable(NexaTheme.roundedStrokeShape(
+            w.setBackgroundDrawable(NexaTheme.roundedShape(
                     NexaTheme.surfaceElevated(dark),
-                    NexaTheme.borderPopover(dark),
-                    dp(ctx, 1),
-                    dp(ctx, 18)));
+                    dp(ctx, 26)));
             w.setGravity(Gravity.CENTER);
             int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
             int screenH = ctx.getResources().getDisplayMetrics().heightPixels;
@@ -609,38 +608,37 @@ final class UiHelper {
         int accent = prefs != null ? prefs.getAccentColor() : accent(act);
         int inkPrimary = NexaTheme.inkPrimary(dark);
         int inkSecondary = NexaTheme.inkSecondary(dark);
-        int cancelBg = dark ? 0xFF27272D : 0xFFE8EBEF;
-        int confirmBg = destructiveRed ? 0xFFE53935 : accent;
-        float pillRadius = dp(act, 22);
+        int confirmBg = destructiveRed ? 0xFFF43F5E : accent;
+        float pillRadius = dp(act, 23);
 
         LinearLayout root = new LinearLayout(act);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(act, 20), dp(act, 20), dp(act, 20), dp(act, 18));
+        root.setPadding(dp(act, 24), dp(act, 24), dp(act, 24), dp(act, 22));
 
         TextView tvTitle = new TextView(act);
         tvTitle.setText(title);
         tvTitle.setTextColor(inkPrimary);
-        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
         tvTitle.setTypeface(NexaTheme.inter(act, 700));
         root.addView(tvTitle);
 
         TextView tvMsg = new TextView(act);
         tvMsg.setText(message);
         tvMsg.setTextColor(inkSecondary);
-        tvMsg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        tvMsg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         tvMsg.setTypeface(NexaTheme.inter(act, 400));
-        tvMsg.setLineSpacing(dp(act, 2f), 1.15f);
+        tvMsg.setLineSpacing(dp(act, 2f), 1.25f);
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        mlp.topMargin = dp(act, 10);
+        mlp.topMargin = dp(act, 12);
         root.addView(tvMsg, mlp);
 
         LinearLayout btnRow = new LinearLayout(act);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        btnRow.setGravity(Gravity.CENTER_VERTICAL);
+        btnRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rlp.topMargin = dp(act, 20);
+        rlp.topMargin = dp(act, 24);
 
         AlertDialog dlg = dialogBuilder(act)
                 .setView(root)
@@ -650,31 +648,40 @@ final class UiHelper {
         TextView btnCancel = new TextView(act);
         btnCancel.setId(android.R.id.button2);
         btnCancel.setText("Cancel");
-        btnCancel.setTextColor(inkPrimary);
-        btnCancel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        btnCancel.setTextColor(inkSecondary);
+        btnCancel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         btnCancel.setTypeface(NexaTheme.inter(act, 600));
         btnCancel.setGravity(Gravity.CENTER);
+        btnCancel.setSingleLine(true);
+        btnCancel.setIncludeFontPadding(false);
+        btnCancel.setMinWidth(dp(act, 112));
+        btnCancel.setPadding(dp(act, 22), 0, dp(act, 22), 0);
         btnCancel.setBackground(NexaTheme.roundedStrokeShape(
-                cancelBg, NexaTheme.borderPopover(dark), dp(act, 1), pillRadius));
+                Color.TRANSPARENT, NexaTheme.borderPopover(dark), dp(act, 1), pillRadius));
         btnCancel.setOnClickListener(v -> dlg.dismiss());
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, dp(act, 44), 1f);
-        clp.setMarginEnd(dp(act, 6));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(act, 46));
+        clp.setMarginEnd(dp(act, 12));
         btnRow.addView(btnCancel, clp);
 
         TextView btnConfirm = new TextView(act);
         btnConfirm.setId(android.R.id.button1);
         btnConfirm.setText(confirmLabel);
         btnConfirm.setTextColor(0xFFFFFFFF);
-        btnConfirm.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        btnConfirm.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         btnConfirm.setTypeface(NexaTheme.inter(act, 700));
         btnConfirm.setGravity(Gravity.CENTER);
+        btnConfirm.setSingleLine(true);
+        btnConfirm.setIncludeFontPadding(false);
+        btnConfirm.setMinWidth(dp(act, 112));
+        btnConfirm.setPadding(dp(act, 24), 0, dp(act, 24), 0);
         btnConfirm.setBackground(NexaTheme.roundedShape(confirmBg, pillRadius));
         btnConfirm.setOnClickListener(v -> {
             dlg.dismiss();
             if (onConfirm != null) onConfirm.run();
         });
-        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(0, dp(act, 44), 1f);
-        olp.setMarginStart(dp(act, 6));
+        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(act, 46));
         btnRow.addView(btnConfirm, olp);
 
         root.addView(btnRow, rlp);
@@ -682,14 +689,13 @@ final class UiHelper {
         dlg.show();
         Window w = dlg.getWindow();
         if (w != null) {
-            w.setBackgroundDrawable(NexaTheme.roundedStrokeShape(
-                    NexaTheme.surfaceElevated(dark),
-                    NexaTheme.borderPopover(dark),
-                    dp(act, 1),
-                    dp(act, 18)));
-            w.setGravity(Gravity.CENTER);
+            int margin = dp(act, 10);
+            w.setBackgroundDrawable(new InsetDrawable(
+                    NexaTheme.roundedShape(NexaTheme.surfaceElevated(dark), dp(act, 28)),
+                    margin, 0, margin, margin));
+            w.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
             int screenW = act.getResources().getDisplayMetrics().widthPixels;
-            int maxW = Math.min((int) (screenW * 0.88f), dp(act, 400));
+            int maxW = Math.min(screenW, dp(act, 460));
             w.setLayout(maxW, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
         return dlg;

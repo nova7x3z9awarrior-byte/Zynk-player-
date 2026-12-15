@@ -6,6 +6,7 @@ import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Outline;
+import android.media.MediaDataSource;
 import android.media.MediaMetadataRetriever;
 import android.media.ThumbnailUtils;
 import android.net.Uri;
@@ -22,6 +23,7 @@ import android.view.ViewOutlineProvider;
 import android.widget.ImageView;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.RecyclerView;
 import java.io.File;
@@ -386,7 +388,7 @@ class VideoAdapter extends RecyclerView.Adapter<VideoAdapter.VH> {
         }
 
         boolean sameThumbSource(VideoSnapshot o) {
-            return size == o.size && dateModified == o.dateModified;
+            return Objects.equals(key, o.key) && size == o.size && dateModified == o.dateModified;
         }
 
         boolean sameContents(VideoSnapshot o) {
@@ -504,20 +506,40 @@ class VideoAdapter extends RecyclerView.Adapter<VideoAdapter.VH> {
         diff.dispatchUpdatesTo(this);
     }
 
+    static String vaultThumbnailCacheKey(@Nullable String vaultFileName, long size, long dateModified) {
+        return ThumbnailCache.buildCacheKey("vault://" + (vaultFileName == null ? "" : vaultFileName), size, dateModified);
+    }
+
+    static void invalidateThumbnail(@Nullable String cacheKey) {
+        if (cacheKey != null) {
+            cache.remove(cacheKey);
+        }
+    }
+
     public static void loadThumbnail(Context ctx, VideoItem item, ImageView iv) {
         loadThumbnail(ctx, item, iv, null);
     }
 
     public static void loadThumbnail(Context ctx, VideoItem item, ImageView iv, View placeholder) {
         if (ctx == null || item == null || iv == null) return;
-        if (item.isVaultItem || item.path == null) {
+        final boolean isVault = item.isVaultItem;
+        if (isVault) {
+            if (item.vaultFileName == null || item.vaultFileName.isEmpty()) {
+                iv.setTag(null);
+                iv.setImageBitmap(null);
+                if (placeholder != null) placeholder.setVisibility(View.VISIBLE);
+                return;
+            }
+        } else if (item.path == null) {
             iv.setTag(null);
             iv.setImageBitmap(null);
             if (placeholder != null) placeholder.setVisibility(View.VISIBLE);
             return;
         }
-        final String path = item.path;
-        final String key = ThumbnailCache.buildCacheKey(path, item.size, item.dateModified);
+        final String path = isVault ? null : item.path;
+        final String key = isVault
+                ? vaultThumbnailCacheKey(item.vaultFileName, item.size, item.dateModified)
+                : ThumbnailCache.buildCacheKey(path, item.size, item.dateModified);
         iv.setTag(key);
         Bitmap cached = cache.get(key);
         if (cached != null && !cached.isRecycled()) {
@@ -531,7 +553,24 @@ class VideoAdapter extends RecyclerView.Adapter<VideoAdapter.VH> {
         EXEC.execute(() -> {
             Bitmap b = ThumbnailCache.getFromDisk(appCtx, key);
             boolean fromDisk = (b != null);
-            if (b == null) {
+            if (b == null && isVault) {
+                MediaDataSource mds = new VaultManager(appCtx).openMediaDataSource(item);
+                if (mds != null) {
+                    MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+                    try {
+                        mmr.setDataSource(mds);
+                        Bitmap frame = mmr.getFrameAtTime(-1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                        if (frame != null) {
+                            b = ThumbnailCache.scaleProportionally(frame, ThumbnailCache.MAX_THUMB_DIM_PX);
+                            if (b != frame) frame.recycle();
+                        }
+                    } catch (Exception ignored) {
+                    } finally {
+                        try { mmr.release(); } catch (Exception ignored) {}
+                        try { mds.close(); } catch (Exception ignored) {}
+                    }
+                }
+            } else if (b == null) {
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && item.id != null) {
                         b = appCtx.getContentResolver().loadThumbnail(
@@ -539,7 +578,7 @@ class VideoAdapter extends RecyclerView.Adapter<VideoAdapter.VH> {
                                 new Size(ThumbnailCache.MAX_THUMB_DIM_PX, ThumbnailCache.MAX_THUMB_DIM_PX), null);
                     }
                 } catch (Exception ignored) {}
-                if (b == null && !path.startsWith("content://")) {
+                if (b == null && path != null && !path.startsWith("content://")) {
                     try {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                             b = ThumbnailUtils.createVideoThumbnail(new File(path),
@@ -549,7 +588,7 @@ class VideoAdapter extends RecyclerView.Adapter<VideoAdapter.VH> {
                         }
                     } catch (Exception ignored) {}
                 }
-                if (b == null) {
+                if (b == null && path != null) {
                     MediaMetadataRetriever mmr = new MediaMetadataRetriever();
                     try {
                         if (path.startsWith("content://")) mmr.setDataSource(appCtx, Uri.parse(path));
@@ -562,7 +601,7 @@ class VideoAdapter extends RecyclerView.Adapter<VideoAdapter.VH> {
                     } catch (Exception ignored) {} finally {
                         try { mmr.release(); } catch (Exception ignored) {}
                     }
-                } else {
+                } else if (b != null) {
                     Bitmap scaled = ThumbnailCache.scaleProportionally(b, ThumbnailCache.MAX_THUMB_DIM_PX);
                     if (scaled != b) {
                         b.recycle();

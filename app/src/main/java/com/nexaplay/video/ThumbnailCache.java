@@ -153,4 +153,13 @@ public final class ThumbnailCache {
             }
         }
     }
+
+    public static void removeFromDisk(Context ctx, String cacheKey) {
+        if (ctx == null || cacheKey == null || cacheKey.isEmpty()) return;
+        File file = new File(getCacheDir(ctx), cacheKey + ".jpg");
+        if (file.isFile()) {
+            //noinspection ResultOfMethodCallIgnored
+            file.delete();
+        }
+    }
 }

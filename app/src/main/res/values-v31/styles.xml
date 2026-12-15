@@ -1,7 +1,7 @@
 <resources>
     <style name="SplashTheme" parent="AppTheme">
-        <item name="android:windowBackground">#000000</item>
-        <item name="android:windowSplashScreenBackground">#000000</item>
+        <item name="android:windowBackground">@color/nexa_surface_elevated</item>
+        <item name="android:windowSplashScreenBackground">@color/nexa_surface_elevated</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_splash_art</item>
     </style>
 </resources>

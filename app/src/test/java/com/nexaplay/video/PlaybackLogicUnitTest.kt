@@ -498,7 +498,7 @@ class PlaybackLogicUnitTest {
             File("src/main/res/drawable/ic_launcher_bg.xml"),
             File("app/src/main/res/drawable/ic_launcher_bg.xml")
         ).first { it.exists() }.readText()
-        assertTrue(bgXml.contains("#0F0F0F"))
+        assertTrue(bgXml.contains("#222222"))
     }
 
     @Test
@@ -778,5 +778,58 @@ class PlaybackLogicUnitTest {
         assertTrue(vaultXml.contains("vaultHeroBadge"))
         assertTrue(vaultXml.contains("fabVaultAdd"))
         assertTrue(vaultXml.contains("pinBox1"))
+    }
+
+    @Test
+    fun launcherSplashDialogAndVaultContracts_verified() {
+        fun readMainFile(rel: String): String = listOf(
+            File("src/main/$rel"),
+            File("app/src/main/$rel")
+        ).first { it.exists() }.readText()
+
+        // 1. Launcher icon & splash screen match new logo & sheet background color
+        val bgXml = readMainFile("res/drawable/ic_launcher_bg.xml")
+        assertTrue(bgXml.contains("#222222"))
+        val fgXml = readMainFile("res/drawable/ic_launcher_fg.xml")
+        assertTrue(fgXml.contains("zynk_launcher_icon"))
+        val splashXml = readMainFile("res/drawable/bg_launch_splash.xml")
+        assertTrue(splashXml.contains("@color/nexa_surface_elevated"))
+        assertTrue(splashXml.contains("@drawable/ic_launcher_splash_art"))
+        val v31Xml = readMainFile("res/values-v31/styles.xml")
+        assertTrue(v31Xml.contains("@color/nexa_surface_elevated"))
+        assertTrue(v31Xml.contains("@drawable/ic_launcher_splash_art"))
+        assertTrue(listOf(File("src/main/res/drawable/zynk_launcher_icon.png"), File("app/src/main/res/drawable/zynk_launcher_icon.png")).any { it.isFile })
+        assertTrue(listOf(File("src/main/res/drawable-nodpi/ic_launcher_splash_art.png"), File("app/src/main/res/drawable-nodpi/ic_launcher_splash_art.png")).any { it.isFile })
+
+        // 2. No dialog edge stroke & redesigned bottom-anchored pill dialogs
+        val dlgBgXml = readMainFile("res/drawable/bg_dialog_rounded.xml")
+        assertFalse(dlgBgXml.contains("<stroke"))
+        val uiHelper = readMainFile("java/com/nexaplay/video/UiHelper.java")
+        assertTrue(uiHelper.contains("w.setBackgroundDrawable(NexaTheme.roundedShape("))
+        assertTrue(uiHelper.contains("w.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);"))
+        assertTrue(uiHelper.contains("btnCancel.setGravity(Gravity.CENTER);"))
+        assertTrue(uiHelper.contains("btnConfirm.setGravity(Gravity.CENTER);"))
+
+        // 3. MainActivity folder delete label & exact confirmation messages
+        val mainJava = readMainFile("java/com/nexaplay/video/MainActivity.java")
+        assertTrue(mainJava.contains("\"Delete folder\""))
+        assertFalse(mainJava.contains("\"Delete files\""))
+        assertTrue(mainJava.contains("1 file will be permanently deleted from your device."))
+        assertTrue(mainJava.contains("files will be permanently deleted from your device."))
+        assertTrue(mainJava.contains("1 video will be moved to Private Vault, which is only accessible to you."))
+        assertTrue(mainJava.contains("videos will be moved to Private Vault, which is only accessible to you."))
+
+        // 4. Vault video thumbnails & clean Vault header (no top Select-All icon inside Vault) & recovery eye toggle
+        val adaptersJava = readMainFile("java/com/nexaplay/video/Adapters.java")
+        assertTrue(adaptersJava.contains("vaultThumbnailCacheKey("))
+        assertTrue(adaptersJava.contains("openMediaDataSource(item)"))
+        assertTrue(adaptersJava.contains("mmr.setDataSource(mds)"))
+
+        val vaultJava = readMainFile("java/com/nexaplay/video/VaultActivity.java")
+        assertTrue(vaultJava.contains("boolean show = unlocked && inPickerFolders && openPickerFolder != null && !pickerFolderVideos.isEmpty();"))
+        assertTrue(vaultJava.contains("addRecoveryInputRow("))
+        assertTrue(vaultJava.contains("R.drawable.ic_eye_outline"))
+        assertTrue(vaultJava.contains("1 file will be permanently deleted from Private Vault."))
+        assertTrue(vaultJava.contains("files will be permanently deleted from Private Vault."))
     }
 }
