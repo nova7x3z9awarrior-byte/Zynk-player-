@@ -43,6 +43,18 @@
             android:visibility="gone" />
 
         <ImageView
+            android:id="@+id/btnVaultSelectAll"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:layout_marginEnd="4dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Select all"
+            android:padding="8dp"
+            android:src="@drawable/ic_sel_all"
+            android:visibility="gone"
+            app:tint="#F8F8F8" />
+
+        <ImageView
             android:id="@+id/btnVaultSearch"
             android:layout_width="38dp"
             android:layout_height="38dp"

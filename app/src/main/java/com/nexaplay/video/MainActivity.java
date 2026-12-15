@@ -153,25 +153,6 @@ public class MainActivity extends AppCompatActivity {
     private int category = 0, navMode = 0, sortMode = 0;
     private String activePlaylist = null;
 
-    private final ActivityResultLauncher<Uri> safFolderPickerLauncher =
-            registerForActivityResult(new ActivityResultContracts.OpenDocumentTree(), uri -> {
-                if (uri == null) return;
-                try {
-                    getContentResolver().takePersistableUriPermission(
-                            uri,
-                            Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                } catch (Exception ignored) {
-                    try {
-                        getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    } catch (Exception ignored2) {}
-                }
-                String name = resolveSafDisplayName(uri);
-                prefs.addSafFolder(uri.toString(), name);
-                Toast.makeText(this, "Added folder: " + name, Toast.LENGTH_SHORT).show();
-                markLibraryDirty();
-                loadVideos(false);
-            });
-
     private final ActivityResultLauncher<IntentSenderRequest> deleteMediaLauncher =
             registerForActivityResult(new ActivityResultContracts.StartIntentSenderForResult(), result -> {
                 if (!pendingDeleteQQueue.isEmpty()) {
@@ -772,21 +753,6 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private String resolveSafDisplayName(Uri treeUri) {
-        try {
-            String docId = DocumentsContract.getTreeDocumentId(treeUri);
-            if (docId != null) {
-                int colon = docId.indexOf(':');
-                String sub = colon >= 0 ? docId.substring(colon + 1) : docId;
-                int slash = sub.lastIndexOf('/');
-                String name = slash >= 0 ? sub.substring(slash + 1) : sub;
-                if (!name.trim().isEmpty()) return name.trim();
-            }
-        } catch (Exception ignored) {}
-        String seg = treeUri.getLastPathSegment();
-        return seg != null && !seg.isEmpty() ? seg : "SAF Folder";
-    }
-
     private void setupSmoothChipBarAndPullRefresh() {
         if (chipBar != null) {
             final boolean useNativeStretch = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
@@ -1309,18 +1275,6 @@ public class MainActivity extends AppCompatActivity {
                 loadVideos(false);
                 Toast.makeText(this, "Scanning folders...", Toast.LENGTH_SHORT).show();
             });
-            addCompactPopupMenuRow(card, popup, R.drawable.ic_check_circle, "Select items", () -> {
-                if (isShowingFolderList()) {
-                    if (!filteredFolders.isEmpty()) {
-                        selectedFolderNames.add(filteredFolders.get(0).uniqueKey());
-                        updateBatchBar();
-                    }
-                } else if (!filteredVideos.isEmpty()) {
-                    selectedPaths.add(filteredVideos.get(0).path);
-                    updateBatchBar();
-                }
-            });
-            addCompactPopupMenuRow(card, popup, R.drawable.ic_folder_add, "Add folder", () -> safFolderPickerLauncher.launch(null));
             boolean showHidden = prefs.isShowHidden();
             addCompactPopupMenuRow(card, popup, R.drawable.ic_eye_outline, showHidden ? "Hide Hidden" : "Show Hidden", () -> {
                 boolean next = !prefs.isShowHidden();
@@ -1328,19 +1282,6 @@ public class MainActivity extends AppCompatActivity {
                 markLibraryDirty();
                 loadVideos(false);
                 Toast.makeText(this, next ? "Showing hidden folders" : "Hidden folders concealed", Toast.LENGTH_SHORT).show();
-            });
-            addCompactPopupMenuRow(card, popup, R.drawable.ic_sliders, "Reset Filters", () -> {
-                selectedFolderNames.clear();
-                selectedPaths.clear();
-                category = 0;
-                activePlaylist = null;
-                filterSpec.reset();
-                sortMode = MediaLibraryScanner.SORT_NAME;
-                sortAsc = true;
-                prefs.setSort(PrefsManager.sortScopeKey(openFolder, category), sortMode, sortAsc);
-                closeSearch();
-                renderLocal();
-                Toast.makeText(this, "Filters reset", Toast.LENGTH_SHORT).show();
             });
         }
         addCompactPopupMenuRow(card, popup, R.drawable.ic_settings, "Settings", () -> startActivity(new Intent(this, SettingsActivity.class)));
@@ -2013,7 +1954,7 @@ public class MainActivity extends AppCompatActivity {
         btnBackMain.setVisibility(View.GONE);
         tvTopTitle.setVisibility(View.VISIBLE);
         styleTopTitle(true);
-        tvTopTitle.setText("All Folders");
+        tvTopTitle.setText(headerTitleForCategory());
 
         if (category == 0 && !filterSpec.isActive()) {
             if (currentSearchQuery.trim().isEmpty()) {
@@ -2247,9 +2188,11 @@ public class MainActivity extends AppCompatActivity {
             });
         }
         UiHelper.addSheetRow(this, c, bs, R.drawable.ic_share, "Share", null, false, () -> shareMultiple(f.videos));
-        UiHelper.addSheetRow(this, c, bs, R.drawable.ic_delete, "Delete files", null, true, () -> UiHelper.showDialog(UiHelper.dialogBuilder(this)
-                .setTitle("Delete Folder Media").setMessage("Delete all " + f.videos.size() + " files in " + f.name + "?")
-                .setPositiveButton("Delete", (d, w) -> {
+        UiHelper.addSheetRow(this, c, bs, R.drawable.ic_delete, "Delete files", null, true, () -> UiHelper.showConfirmPillDialog(
+                this, prefs,
+                "Delete Folder Media",
+                "Delete all " + f.videos.size() + " files in " + f.name + "?",
+                "Delete", true, () -> {
                     ArrayList<VideoItem> targets = new ArrayList<>(f.videos);
                     AlertDialog waitDlg = showWaitDialog("Deleting...", "Removing files in " + f.name + "...");
                     scanExec.execute(() -> {
@@ -2273,19 +2216,18 @@ public class MainActivity extends AppCompatActivity {
                             }
                         });
                     });
-                })
-                .setNegativeButton("Cancel", null)));
+                }));
         bs.show();
     }
 
     private void confirmMoveToVault(String message, Runnable onConfirm) {
-        UiHelper.showDialog(UiHelper.dialogBuilder(this)
-                .setTitle("Move to Vault")
-                .setMessage(message)
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Move to Vault", (d, w) -> {
-                    if (onConfirm != null) onConfirm.run();
-                }));
+        UiHelper.showConfirmPillDialog(
+                this, prefs,
+                "Move to Vault",
+                message,
+                "Move to Vault",
+                false,
+                onConfirm);
     }
 
     private void syncLocalLibraryFromCache() {
@@ -2491,16 +2433,18 @@ public class MainActivity extends AppCompatActivity {
                         }
                     }).setNegativeButton("Cancel", null));
         });
-        UiHelper.addSheetRow(this, c, bs, R.drawable.ic_delete, "Delete", null, true, () -> UiHelper.showDialog(UiHelper.dialogBuilder(this)
-                .setTitle("Delete").setMessage("Delete " + item.title + "?")
-                .setPositiveButton("Delete", (d, w) -> {
+        UiHelper.addSheetRow(this, c, bs, R.drawable.ic_delete, "Delete", null, true, () -> UiHelper.showConfirmPillDialog(
+                this, prefs,
+                "Delete",
+                "Delete " + item.title + "?",
+                "Delete", true, () -> {
                     if (deleteMediaItem(item)) { markLibraryDirty(); loadVideos(false); }
                     else {
                         ArrayList<VideoItem> singleList = new ArrayList<>();
                         singleList.add(item);
                         requestScopedMediaDelete(singleList);
                     }
-                }).setNegativeButton("Cancel", null)));
+                }));
         bs.show();
     }
 
@@ -2642,7 +2586,7 @@ public class MainActivity extends AppCompatActivity {
             ivActionSelectAll.setImageTintList(ColorStateList.valueOf(isAllVisibleSelected() ? accent : NexaTheme.inkPrimary(dark)));
         }
         if (btnActionVault != null) {
-            btnActionVault.setVisibility(selectedFolderNames.isEmpty() ? View.VISIBLE : View.GONE);
+            btnActionVault.setVisibility(View.VISIBLE);
             btnActionVault.setAlpha(1.0f);
         }
         applyChromeInsetsAndPalette();
@@ -2767,14 +2711,12 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnActionMove).setOnClickListener(v -> openDestinationPicker(true));
         findViewById(R.id.btnActionRename).setOnClickListener(v -> promptRenameSingleSelection());
         findViewById(R.id.btnActionVault).setOnClickListener(v -> {
-            if (!selectedFolderNames.isEmpty()) {
-                Toast.makeText(this, "Open a folder to select videos for Private Vault", Toast.LENGTH_SHORT).show();
-                return;
-            }
             if (!vaultManager.hasPin()) { startActivity(new Intent(this, VaultActivity.class)); return; }
             ArrayList<VideoItem> targets = getSelectedTargetVideos();
             if (targets.isEmpty()) return;
-            String msg = "Move " + targets.size() + " selected video(s) to Private Vault?";
+            String msg = !selectedFolderNames.isEmpty()
+                    ? "Move all " + targets.size() + " video(s) from " + selectedFolderNames.size() + " selected folder(s) to Private Vault?"
+                    : "Move " + targets.size() + " selected video(s) to Private Vault?";
             confirmMoveToVault(msg, () -> {
                 clearSelections();
                 moveVideosToVault(targets);
@@ -2787,9 +2729,11 @@ public class MainActivity extends AppCompatActivity {
             String msg = !selectedFolderNames.isEmpty()
                     ? "Delete all " + targets.size() + " videos in " + selectedFolderNames.size() + " selected folder(s)?"
                     : "Delete " + targets.size() + " selected item" + (targets.size() == 1 ? "?" : "s?");
-            UiHelper.showDialog(UiHelper.dialogBuilder(this)
-                    .setTitle("Delete Selected").setMessage(msg)
-                    .setPositiveButton("Delete", (d, w) -> {
+            UiHelper.showConfirmPillDialog(
+                    this, prefs,
+                    "Delete Selected",
+                    msg,
+                    "Delete", true, () -> {
                         AlertDialog waitDlg = showWaitDialog("Deleting...", "Removing selected files...");
                         scanExec.execute(() -> {
                             int okCount = 0;
@@ -2813,7 +2757,7 @@ public class MainActivity extends AppCompatActivity {
                                 }
                             });
                         });
-                    }).setNegativeButton("Cancel", null));
+                    });
         });
     }
 

@@ -46,6 +46,7 @@ class FolderAdapter extends RecyclerView.Adapter<FolderAdapter.VH> {
     private static final class FolderSnapshot {
         final String key;
         final int videoCount;
+        final int newCount;
         final long latestTs;
         final long totalBytes;
         final boolean isSaf;
@@ -55,9 +56,10 @@ class FolderAdapter extends RecyclerView.Adapter<FolderAdapter.VH> {
         final boolean darkMode;
         final int accentColor;
 
-        FolderSnapshot(FolderItem f, boolean excluded, boolean selected, boolean selectionMode, boolean darkMode, int accentColor) {
+        FolderSnapshot(FolderItem f, int newCount, boolean excluded, boolean selected, boolean selectionMode, boolean darkMode, int accentColor) {
             this.key = f.uniqueKey();
             this.videoCount = f.videos != null ? f.videos.size() : 0;
+            this.newCount = newCount;
             long maxTs = 0L;
             long sumBytes = 0L;
             if (f.videos != null) {
@@ -83,6 +85,7 @@ class FolderAdapter extends RecyclerView.Adapter<FolderAdapter.VH> {
 
         boolean sameContents(FolderSnapshot o) {
             return videoCount == o.videoCount
+                    && newCount == o.newCount
                     && latestTs == o.latestTs
                     && totalBytes == o.totalBytes
                     && excluded == o.excluded
@@ -100,9 +103,9 @@ class FolderAdapter extends RecyclerView.Adapter<FolderAdapter.VH> {
     private final boolean isGrid;
     private final boolean showMore;
     private final OnFolderClick listener;
-    private Set<String> watchedSet;
+    private Set<String> watchedSet, completedSet;
     private int accentColor;
-    private boolean darkMode;
+    private boolean darkMode, showBadges;
 
     FolderAdapter(ArrayList<FolderItem> items, PrefsManager prefs, boolean isGrid, OnFolderClick l) {
         this(items, null, prefs, isGrid, true, l);
@@ -129,8 +132,24 @@ class FolderAdapter extends RecyclerView.Adapter<FolderAdapter.VH> {
 
     void refreshPrefs() {
         this.watchedSet = prefs.getWatchedSnapshot();
+        this.completedSet = prefs.getCompletedSnapshot();
+        this.showBadges = prefs.isShowVideoBadges();
         this.accentColor = prefs.getAccentColor();
         this.darkMode = prefs.isDarkMode();
+    }
+
+    private int countNewVideos(FolderItem f) {
+        if (!showBadges || f == null || f.videos == null) return 0;
+        int c = 0;
+        for (VideoItem v : f.videos) {
+            if (v == null || v.isVaultItem || v.path == null) continue;
+            if (v.isNew()
+                    && (watchedSet == null || !watchedSet.contains(v.path))
+                    && (completedSet == null || !completedSet.contains(v.path))) {
+                c++;
+            }
+        }
+        return c;
     }
 
     private ArrayList<FolderSnapshot> captureSnapshots(List<FolderItem> list) {
@@ -140,7 +159,7 @@ class FolderAdapter extends RecyclerView.Adapter<FolderAdapter.VH> {
             boolean excluded = f.name != null && prefs.isFolderExcluded(f.name);
             String uKey = f.uniqueKey();
             boolean selected = selectedFolderNames != null && (selectedFolderNames.contains(uKey) || (f.name != null && selectedFolderNames.contains(f.name)));
-            out.add(new FolderSnapshot(f, excluded, selected, selMode, darkMode, accentColor));
+            out.add(new FolderSnapshot(f, countNewVideos(f), excluded, selected, selMode, darkMode, accentColor));
         }
         return out;
     }
@@ -219,7 +238,20 @@ class FolderAdapter extends RecyclerView.Adapter<FolderAdapter.VH> {
         }
 
         if (h.tvNewCount != null) {
-            h.tvNewCount.setVisibility(View.GONE);
+            int newCount = countNewVideos(f);
+            if (newCount > 0) {
+                h.tvNewCount.setVisibility(View.VISIBLE);
+                h.tvNewCount.setText(newCount > 99 ? "99+" : String.valueOf(newCount));
+                h.tvNewCount.setTextColor(Color.WHITE);
+                h.tvNewCount.setTypeface(NexaTheme.inter(ctx, 700));
+                h.tvNewCount.setBackground(NexaTheme.roundedStrokeShape(
+                        accentColor,
+                        NexaTheme.bgPlain(darkMode),
+                        UiHelper.dp(ctx, 1.5f),
+                        UiHelper.dp(ctx, 9)));
+            } else {
+                h.tvNewCount.setVisibility(View.GONE);
+            }
         }
         h.tvName.setTextColor(NexaTheme.inkPrimary(darkMode));
         h.btnMore.setImageTintList(ColorStateList.valueOf(NexaTheme.inkSecondary(darkMode)));

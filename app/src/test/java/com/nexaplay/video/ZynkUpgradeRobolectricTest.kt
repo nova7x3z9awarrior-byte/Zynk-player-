@@ -659,6 +659,88 @@ class ZynkUpgradeRobolectricTest {
         assertEquals(R.id.chipContinue, strip.getChildAt(childCount - 1).id)
     }
 
+    @Test
+    fun folderNewBadgeThumbnailSizeVaultSelectAllAndPillDialogs_matchSpec() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("nexa_cfg", Context.MODE_PRIVATE).edit().clear().commit()
+        val pm = PrefsManager(ctx)
+        val themedCtx = android.view.ContextThemeWrapper(ctx, R.style.AppTheme)
+
+        // 1. Enlarged video item thumbnail (96dp x 56dp)
+        val videoRow = android.view.LayoutInflater.from(themedCtx).inflate(R.layout.item_video, null)
+        val thumbContainer = videoRow.findViewById<android.view.View>(R.id.thumbContainer)
+        assertNotNull(thumbContainer)
+        assertEquals(UiHelper.dp(ctx, 96f), thumbContainer.layoutParams.width)
+        assertEquals(UiHelper.dp(ctx, 56f), thumbContainer.layoutParams.height)
+
+        // 2. Vault header Select All icon exists and starts GONE
+        val vaultRoot = android.view.LayoutInflater.from(themedCtx).inflate(R.layout.activity_vault, null)
+        val btnSelectAll = vaultRoot.findViewById<android.view.View>(R.id.btnVaultSelectAll)
+        assertNotNull(btnSelectAll)
+        assertEquals(android.view.View.GONE, btnSelectAll.visibility)
+
+        // 3. Folder new-file count badge shows count of new unwatched videos and hides after completion
+        val nowSec = System.currentTimeMillis() / 1000L
+        val v1 = VideoItem().apply {
+            path = "/storage/emulated/0/Movies/new_one.mp4"
+            title = "new_one.mp4"
+            dateAdded = nowSec
+            dateModified = nowSec
+        }
+        val v2 = VideoItem().apply {
+            path = "/storage/emulated/0/Movies/new_two.mp4"
+            title = "new_two.mp4"
+            dateAdded = nowSec
+            dateModified = nowSec
+        }
+        val vOld = VideoItem().apply {
+            path = "/storage/emulated/0/Movies/old.mp4"
+            title = "old.mp4"
+            dateAdded = nowSec - 10L * 86400L
+            dateModified = nowSec - 10L * 86400L
+        }
+        val folder = FolderItem("Movies").apply {
+            pathOrUri = "/storage/emulated/0/Movies"
+            videos.addAll(listOf(v1, v2, vOld))
+        }
+        val adapter = FolderAdapter(arrayListOf(folder), pm, false, null)
+        val parent = android.widget.FrameLayout(themedCtx)
+        val vh = adapter.onCreateViewHolder(parent, 0)
+        adapter.onBindViewHolder(vh, 0)
+        val tvBadge = vh.itemView.findViewById<android.widget.TextView>(R.id.tvFolderNewCount)
+        assertNotNull(tvBadge)
+        assertEquals(android.view.View.VISIBLE, tvBadge.visibility)
+        assertEquals("2", tvBadge.text.toString())
+
+        pm.markWatched(v1.path)
+        pm.setCompleted(v2.path, true)
+        adapter.submitList(arrayListOf(folder))
+        adapter.onBindViewHolder(vh, 0)
+        assertEquals(android.view.View.GONE, tvBadge.visibility)
+
+        // 4. Pill-button confirmation dialog for Delete & Move to Vault
+        val act = org.robolectric.Robolectric.buildActivity(androidx.appcompat.app.AppCompatActivity::class.java).create().get()
+        act.setTheme(R.style.AppTheme)
+        var confirmed = false
+        val dlg = UiHelper.showConfirmPillDialog(
+            act,
+            pm,
+            "Delete Permanently",
+            "Delete demo.mp4 permanently?",
+            "Delete",
+            true
+        ) { confirmed = true }
+        val btnCancel = dlg.findViewById<android.widget.TextView>(android.R.id.button2)
+        val btnConfirm = dlg.findViewById<android.widget.TextView>(android.R.id.button1)
+        assertNotNull(btnCancel)
+        assertNotNull(btnConfirm)
+        assertEquals("Cancel", btnCancel!!.text.toString())
+        assertEquals("Delete", btnConfirm!!.text.toString())
+        btnConfirm.performClick()
+        assertTrue(confirmed)
+        assertFalse(dlg.isShowing)
+    }
+
     private fun containsSlice(haystack: ByteArray, needle: ByteArray): Boolean {
         if (needle.isEmpty() || haystack.size < needle.size) return false
         outer@ for (i in 0..(haystack.size - needle.size)) {

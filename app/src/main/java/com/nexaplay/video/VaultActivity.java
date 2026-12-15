@@ -60,7 +60,7 @@ public class VaultActivity extends AppCompatActivity {
     private View vaultSearchDrawerContainer, vaultSearchPill, vaultSubBarBlock, vaultSubBarDivider, btnVaultViewDropdown, btnVaultSort;
     private TextView tvVaultTitle, tvPinPrompt, tvPinStatus, tvVaultEmpty, btnForgotPin, btnClearVaultSearch;
     private TextView tvVaultViewDrop, tvVaultCountSummary, tvVaultSortLabel;
-    private ImageView btnVaultBack, btnVaultSearch, btnVaultInfo, btnBiometricPin, ivVaultHero;
+    private ImageView btnVaultBack, btnVaultSelectAll, btnVaultSearch, btnVaultInfo, btnBiometricPin, ivVaultHero;
     private ImageView ivVaultSearchDrawerIcon, ivVaultViewChevron, ivVaultSortIcon;
     private EditText etHiddenPin, etVaultSearch;
     private final TextView[] boxes = new TextView[4];
@@ -193,6 +193,7 @@ public class VaultActivity extends AppCompatActivity {
         vaultHeroBadge = findViewById(R.id.vaultHeroBadge);
         ivVaultHero = findViewById(R.id.ivVaultHero);
         btnVaultBack = findViewById(R.id.btnVaultBack);
+        btnVaultSelectAll = findViewById(R.id.btnVaultSelectAll);
         btnVaultSearch = findViewById(R.id.btnVaultSearch);
         vaultSearchDrawerContainer = findViewById(R.id.vaultSearchDrawerContainer);
         vaultSearchPill = findViewById(R.id.vaultSearchPill);
@@ -242,6 +243,9 @@ public class VaultActivity extends AppCompatActivity {
         applyVaultTheme();
 
         btnVaultBack.setOnClickListener(v -> onBackPressed());
+        if (btnVaultSelectAll != null) {
+            btnVaultSelectAll.setOnClickListener(v -> toggleSelectAllPickerVideos());
+        }
         if (btnVaultSearch != null) {
             btnVaultSearch.setOnClickListener(v -> toggleVaultSearch());
         }
@@ -416,6 +420,7 @@ public class VaultActivity extends AppCompatActivity {
         btnVaultBack.setImageTintList(ColorStateList.valueOf(inkPrimary));
         if (btnVaultSearch != null) btnVaultSearch.setImageTintList(ColorStateList.valueOf(inkPrimary));
         btnVaultInfo.setImageTintList(ColorStateList.valueOf(inkPrimary));
+        updateVaultSelectAllUi();
         tvVaultTitle.setTextColor(inkPrimary);
         tvVaultTitle.setTypeface(NexaTheme.inter(this, 700));
 
@@ -463,6 +468,7 @@ public class VaultActivity extends AppCompatActivity {
         btnForgotPin.setTypeface(NexaTheme.inter(this, 600));
 
         fabAdd.setBackground(NexaTheme.roundedShape(accent, UiHelper.dp(this, 16)));
+        ViewCompat.setBackgroundTintList(btnConfirmEncrypt, null);
         btnConfirmEncrypt.setBackground(NexaTheme.roundedShape(accent, UiHelper.dp(this, 16)));
         btnConfirmEncrypt.setTypeface(NexaTheme.inter(this, 700));
     }
@@ -849,6 +855,43 @@ public class VaultActivity extends AppCompatActivity {
         recycler.setPadding(recycler.getPaddingLeft(), recycler.getPaddingTop(), recycler.getPaddingRight(), bottomPad);
     }
 
+    private boolean isAllPickerVideosSelected() {
+        if (pickerFolderVideos.isEmpty()) return false;
+        for (VideoItem vi : pickerFolderVideos) {
+            if (vi != null && vi.path != null && !pickedPaths.contains(vi.path)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void updateVaultSelectAllUi() {
+        if (btnVaultSelectAll == null) return;
+        boolean show = unlocked && inPickerFolders && openPickerFolder != null && !pickerFolderVideos.isEmpty();
+        btnVaultSelectAll.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) {
+            boolean dark = prefs.isDarkMode();
+            int tint = isAllPickerVideosSelected() ? prefs.getAccentColor() : NexaTheme.inkPrimary(dark);
+            btnVaultSelectAll.setImageTintList(ColorStateList.valueOf(tint));
+        }
+    }
+
+    private void toggleSelectAllPickerVideos() {
+        if (!inPickerFolders || openPickerFolder == null || pickerFolderVideos.isEmpty()) return;
+        if (isAllPickerVideosSelected()) {
+            pickedPaths.clear();
+        } else {
+            for (VideoItem vi : pickerFolderVideos) {
+                if (vi != null && vi.path != null) pickedPaths.add(vi.path);
+            }
+        }
+        updateMoveToVaultFooterButton();
+        updateVaultSelectAllUi();
+        if (recycler.getAdapter() instanceof VideoAdapter) {
+            ((VideoAdapter) recycler.getAdapter()).submitList(pickerFolderVideos);
+        }
+    }
+
     private void attachPickerFolderAdapter(ArrayList<FolderItem> folders) {
         RecyclerView.Adapter<?> cur = recycler.getAdapter();
         if (activeRecyclerMode == 1 && cur instanceof FolderAdapter) {
@@ -874,6 +917,7 @@ public class VaultActivity extends AppCompatActivity {
             if (openPickerFolder == null) {
                 tvVaultTitle.setText("Select Folder");
                 updateMoveToVaultFooterButton();
+                updateVaultSelectAllUi();
                 ArrayList<FolderItem> rawFolders = MainActivity.getCachedFolders(this);
                 ArrayList<FolderItem> folders = new ArrayList<>();
                 for (FolderItem f : rawFolders) {
@@ -922,6 +966,7 @@ public class VaultActivity extends AppCompatActivity {
                 tvVaultEmpty.setText("No videos in this folder");
                 tvVaultEmpty.setVisibility(pickerFolderVideos.isEmpty() ? View.VISIBLE : View.GONE);
                 updateMoveToVaultFooterButton();
+                updateVaultSelectAllUi();
                 RecyclerView.Adapter<?> cur = recycler.getAdapter();
                 if (activeRecyclerMode == 2 && cur instanceof VideoAdapter && ((VideoAdapter) cur).isPickerMode()) {
                     ((VideoAdapter) cur).submitList(pickerFolderVideos);
@@ -935,6 +980,7 @@ public class VaultActivity extends AppCompatActivity {
                             if (pickedPaths.contains(item.path)) pickedPaths.remove(item.path);
                             else pickedPaths.add(item.path);
                             updateMoveToVaultFooterButton();
+                            updateVaultSelectAllUi();
                             if (recycler.getAdapter() instanceof VideoAdapter) {
                                 ((VideoAdapter) recycler.getAdapter()).submitList(pickerFolderVideos);
                             }
@@ -948,6 +994,7 @@ public class VaultActivity extends AppCompatActivity {
         if (btnVaultSearch != null) btnVaultSearch.setVisibility(View.VISIBLE);
         if (vaultSubBarBlock != null) vaultSubBarBlock.setVisibility(View.VISIBLE);
         btnConfirmEncrypt.setVisibility(View.GONE);
+        updateVaultSelectAllUi();
         recycler.setPadding(recycler.getPaddingLeft(), recycler.getPaddingTop(), recycler.getPaddingRight(), UiHelper.dp(this, 96));
         fabAdd.setVisibility(View.VISIBLE);
         allVaultVideos.clear();
@@ -1053,10 +1100,11 @@ public class VaultActivity extends AppCompatActivity {
             });
         });
         UiHelper.addSheetRow(this, c, bs, R.drawable.ic_delete, "Delete Permanently", null, true, () -> {
-            UiHelper.showDialog(UiHelper.dialogBuilder(this)
-                    .setTitle("Delete Permanently")
-                    .setMessage("Delete \"" + item.title + "\" permanently from Private Vault?")
-                    .setPositiveButton("Delete", (d, w) -> {
+            UiHelper.showConfirmPillDialog(
+                    this, prefs,
+                    "Delete Permanently",
+                    "Delete \"" + item.title + "\" permanently from Private Vault?",
+                    "Delete", true, () -> {
                         AlertDialog waitDlg = showWaitDialog("Deleting", "Removing private video...");
                         vaultBgExec.execute(() -> {
                             vault.deleteVaultItem(item);
@@ -1066,8 +1114,7 @@ public class VaultActivity extends AppCompatActivity {
                                 renderVaultView();
                             });
                         });
-                    })
-                    .setNegativeButton("Cancel", null));
+                    });
         });
         bs.show();
     }

@@ -6,6 +6,7 @@ import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.UriPermission;
 import android.database.Cursor;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
@@ -38,6 +39,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.List;
 import java.util.UUID;
 import javax.crypto.Cipher;
 import javax.crypto.CipherInputStream;
@@ -364,6 +366,9 @@ public class VaultManager {
 
         File src = new File(item.path);
         boolean srcGone = src.delete() || !src.exists();
+        if (!srcGone && tryDeleteViaPersistedSafTree(src)) {
+            srcGone = !src.exists();
+        }
         if (srcGone) {
             if (resolvedUri != null) {
                 try { context.getContentResolver().delete(resolvedUri, null, null); } catch (Exception ignored) {}
@@ -394,6 +399,119 @@ public class VaultManager {
 
         deleteVaultByFileName(encName);
         return new LockOutcome(LockOutcome.Status.FAILED, item, null, null, null);
+    }
+
+    private boolean tryDeleteViaPersistedSafTree(File src) {
+        if (src == null) return false;
+        String absPath;
+        try {
+            absPath = src.getCanonicalPath();
+        } catch (Exception e) {
+            absPath = src.getAbsolutePath();
+        }
+        String volumeId = null;
+        String relPath = null;
+        try {
+            File extRoot = Environment.getExternalStorageDirectory();
+            if (extRoot != null) {
+                String rootPath = extRoot.getCanonicalPath();
+                if (absPath.startsWith(rootPath + File.separator)) {
+                    volumeId = "primary";
+                    relPath = absPath.substring(rootPath.length() + 1).replace(File.separatorChar, '/');
+                }
+            }
+        } catch (Exception ignored) {}
+        if (volumeId == null && absPath.startsWith("/storage/")) {
+            String rest = absPath.substring("/storage/".length());
+            int slash = rest.indexOf('/');
+            if (slash > 0) {
+                String vol = rest.substring(0, slash);
+                if (!"emulated".equals(vol) && !"self".equals(vol)) {
+                    volumeId = vol;
+                    relPath = rest.substring(slash + 1).replace(File.separatorChar, '/');
+                }
+            }
+        }
+        if (volumeId == null || relPath == null || relPath.isEmpty()) return false;
+
+        List<UriPermission> perms;
+        try {
+            perms = context.getContentResolver().getPersistedUriPermissions();
+        } catch (Exception ignored) {
+            return false;
+        }
+        if (perms == null || perms.isEmpty()) return false;
+
+        for (UriPermission perm : perms) {
+            if (perm == null || !perm.isWritePermission() || perm.getUri() == null) continue;
+            Uri treeUri = perm.getUri();
+            try {
+                String treeDocId = DocumentsContract.getTreeDocumentId(treeUri);
+                if (treeDocId == null) continue;
+                int colon = treeDocId.indexOf(':');
+                if (colon <= 0) continue;
+                String treeVol = treeDocId.substring(0, colon);
+                String treeRel = treeDocId.substring(colon + 1);
+                while (treeRel.startsWith("/")) treeRel = treeRel.substring(1);
+                while (treeRel.endsWith("/")) treeRel = treeRel.substring(0, treeRel.length() - 1);
+                if (!volumeId.equalsIgnoreCase(treeVol)) continue;
+
+                String subRel;
+                if (treeRel.isEmpty()) {
+                    subRel = relPath;
+                } else if (relPath.equals(treeRel)) {
+                    continue;
+                } else if (relPath.startsWith(treeRel + "/")) {
+                    subRel = relPath.substring(treeRel.length() + 1);
+                } else {
+                    continue;
+                }
+
+                String[] segments = subRel.split("/");
+                String curDocId = treeDocId;
+                for (int i = 0; i < segments.length; i++) {
+                    String seg = segments[i];
+                    if (seg.isEmpty()) continue;
+                    boolean wantDir = i < segments.length - 1;
+                    curDocId = findSafChildDocId(treeUri, curDocId, seg, wantDir);
+                    if (curDocId == null) break;
+                }
+                if (curDocId != null && !curDocId.equals(treeDocId)) {
+                    Uri targetDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, curDocId);
+                    if (DocumentsContract.deleteDocument(context.getContentResolver(), targetDocUri) || !src.exists()) {
+                        return true;
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        return false;
+    }
+
+    @Nullable
+    private String findSafChildDocId(Uri treeUri, String parentDocId, String name, boolean wantDir) {
+        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId);
+        String[] proj = new String[]{
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE
+        };
+        String caseInsensitiveMatch = null;
+        try (Cursor c = context.getContentResolver().query(childrenUri, proj, null, null, null)) {
+            if (c == null) return null;
+            while (c.moveToNext()) {
+                String docId = c.getString(0);
+                String disp = c.getString(1);
+                String mime = c.getString(2);
+                if (docId == null || disp == null) continue;
+                boolean isDir = DocumentsContract.Document.MIME_TYPE_DIR.equals(mime);
+                if (isDir != wantDir) continue;
+                if (name.equals(disp)) return docId;
+                if (caseInsensitiveMatch == null && name.equalsIgnoreCase(disp)) {
+                    caseInsensitiveMatch = docId;
+                }
+            }
+        } catch (Exception ignored) {}
+        return caseInsensitiveMatch;
     }
 
     @Nullable
