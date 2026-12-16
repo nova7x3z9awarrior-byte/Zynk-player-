@@ -491,8 +491,9 @@ class PlaybackLogicUnitTest {
             File("src/main/res/drawable/ic_launcher_fg.xml"),
             File("app/src/main/res/drawable/ic_launcher_fg.xml")
         ).first { it.exists() }.readText()
-        assertTrue(fgXml.contains("zynk_launcher_icon"))
-        assertTrue(fgXml.contains("android:gravity=\"center\""))
+        assertTrue(fgXml.contains("<vector"))
+        assertTrue(fgXml.contains("#FF5F2F"))
+        assertTrue(fgXml.contains("#FFFFFF"))
 
         val bgXml = listOf(
             File("src/main/res/drawable/ic_launcher_bg.xml"),
@@ -680,11 +681,12 @@ class PlaybackLogicUnitTest {
         ).first { it.exists() }.readText()
         assertTrue(launchBg.contains("ic_launcher_splash_art"))
 
-        val nodpiSplash = listOf(
-            File("src/main/res/drawable-nodpi/ic_launcher_splash_art.png"),
-            File("app/src/main/res/drawable-nodpi/ic_launcher_splash_art.png")
+        val splashArtXml = listOf(
+            File("src/main/res/drawable/ic_launcher_splash_art.xml"),
+            File("app/src/main/res/drawable/ic_launcher_splash_art.xml")
         ).firstOrNull { it.exists() }
-        assertTrue(nodpiSplash != null)
+        assertTrue(splashArtXml != null)
+        assertTrue(splashArtXml!!.readText().contains("<vector"))
         val oldMdpiSplashExists = listOf(
             File("src/main/res/drawable/ic_launcher_splash_art.png"),
             File("app/src/main/res/drawable/ic_launcher_splash_art.png")
@@ -787,26 +789,27 @@ class PlaybackLogicUnitTest {
             File("app/src/main/$rel")
         ).first { it.exists() }.readText()
 
-        // 1. Launcher icon & splash screen match new logo & sheet background color
+        // 1. Launcher icon & splash screen match new vector logo & background color
         val bgXml = readMainFile("res/drawable/ic_launcher_bg.xml")
         assertTrue(bgXml.contains("#222222"))
         val fgXml = readMainFile("res/drawable/ic_launcher_fg.xml")
-        assertTrue(fgXml.contains("zynk_launcher_icon"))
+        assertTrue(fgXml.contains("<vector"))
+        assertTrue(fgXml.contains("#FF5F2F"))
         val splashXml = readMainFile("res/drawable/bg_launch_splash.xml")
-        assertTrue(splashXml.contains("@color/nexa_surface_elevated"))
+        assertTrue(splashXml.contains("#222222"))
         assertTrue(splashXml.contains("@drawable/ic_launcher_splash_art"))
         val v31Xml = readMainFile("res/values-v31/styles.xml")
-        assertTrue(v31Xml.contains("@color/nexa_surface_elevated"))
+        assertTrue(v31Xml.contains("@color/nexa_card_pressed"))
         assertTrue(v31Xml.contains("@drawable/ic_launcher_splash_art"))
-        assertTrue(listOf(File("src/main/res/drawable/zynk_launcher_icon.png"), File("app/src/main/res/drawable/zynk_launcher_icon.png")).any { it.isFile })
-        assertTrue(listOf(File("src/main/res/drawable-nodpi/ic_launcher_splash_art.png"), File("app/src/main/res/drawable-nodpi/ic_launcher_splash_art.png")).any { it.isFile })
+        assertTrue(listOf(File("src/main/res/drawable/ic_launcher_splash_art.xml"), File("app/src/main/res/drawable/ic_launcher_splash_art.xml")).any { it.isFile })
 
         // 2. No dialog edge stroke & redesigned bottom-anchored pill dialogs
         val dlgBgXml = readMainFile("res/drawable/bg_dialog_rounded.xml")
         assertFalse(dlgBgXml.contains("<stroke"))
         val uiHelper = readMainFile("java/com/nexaplay/video/UiHelper.java")
         assertTrue(uiHelper.contains("w.setBackgroundDrawable(NexaTheme.roundedShape("))
-        assertTrue(uiHelper.contains("w.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);"))
+        assertTrue(uiHelper.contains("w.setGravity(Gravity.CENTER);"))
+        assertTrue(uiHelper.contains("static AlertDialog showProgressDialog("))
         assertTrue(uiHelper.contains("btnCancel.setGravity(Gravity.CENTER);"))
         assertTrue(uiHelper.contains("btnConfirm.setGravity(Gravity.CENTER);"))
 

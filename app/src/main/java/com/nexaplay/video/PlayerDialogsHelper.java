@@ -63,6 +63,7 @@ final class PlayerDialogsHelper {
         void onVideoRotationChanged(int degrees);
         void scheduleSleepTimer(long delayMs, boolean atEndOfVideo, boolean atEndOfQueue);
         void cancelSleepTimer();
+        long getSleepTimerRemainingMs();
         boolean isSleepAtEnd();
         boolean isSleepAtQueueEnd();
         int getVideoRotationDeg();
@@ -77,176 +78,10 @@ final class PlayerDialogsHelper {
         void applyRatioAndZoom(int ratioMode, float zoomScale);
         String[] getAspectNames();
         void openExternalSubtitlePicker();
-        void openAudioEffectDialog();
         void registerActiveDialog(Dialog dialog);
     }
 
     private PlayerDialogsHelper() {}
-
-    static void showTrackDialog(PlayerActivity act, Host host, boolean isAudio) {
-        if (!host.hasActivePlayer()) return;
-        final int token = host.beginModal();
-        PrefsManager prefs = host.getPrefs();
-        int accent = prefs.getAccentColor();
-        java.util.List<TrackEntry> tracks = host.getTrackEntries(isAudio);
-        if (tracks == null) tracks = new ArrayList<>();
-
-        BottomSheetDialog bs = new BottomSheetDialog(act);
-        host.registerActiveDialog(bs);
-        View root = act.getLayoutInflater().inflate(R.layout.dialog_tracks, null);
-        bs.setContentView(root);
-        UiHelper.setupCompactPlayerSheet(bs);
-        UiHelper.capScrollHeight(root.findViewById(R.id.trackScrollView), 0.56f);
-
-        TextView tvTitle = root.findViewById(R.id.tvDialogTitle);
-        tvTitle.setText(isAudio ? "Audio Tracks" : "Subtitles");
-
-        TextView tvBadge = root.findViewById(R.id.tvTrackBadgeCount);
-        if (tvBadge != null) {
-            if (!tracks.isEmpty()) {
-                tvBadge.setText(tracks.size() + (tracks.size() == 1 ? " track" : " tracks"));
-                tvBadge.setVisibility(View.VISIBLE);
-            } else {
-                tvBadge.setVisibility(View.GONE);
-            }
-        }
-
-        int accentSoft = prefs.getAccentSoftColor();
-        if (tvBadge != null) tvBadge.setTextColor(accent);
-        View rowExt = root.findViewById(R.id.rowOpenExternal);
-        ImageView ivExt = root.findViewById(R.id.ivOpenExternal);
-        TextView tvExt = root.findViewById(R.id.tvOpenExternal);
-        if (ivExt != null) ivExt.setImageTintList(ColorStateList.valueOf(accent));
-        if (tvExt != null) tvExt.setTextColor(accent);
-        rowExt.setVisibility(isAudio ? View.GONE : View.VISIBLE);
-        rowExt.setOnClickListener(v -> {
-            bs.dismiss();
-            host.openExternalSubtitlePicker();
-        });
-
-        LinearLayout list = root.findViewById(R.id.trackListContainer);
-        boolean anySelected = false;
-        for (TrackEntry td : tracks) {
-            if (td.selected) anySelected = true;
-            boolean selected = td.selected;
-            String nm = td.label == null || td.label.trim().isEmpty()
-                    ? (isAudio ? "Audio Track" : "Subtitle")
-                    : td.label.trim();
-
-            LinearLayout row = new LinearLayout(act);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setMinimumHeight(UiHelper.dp(act, 56));
-            row.setPadding(UiHelper.dp(act, 14), UiHelper.dp(act, 10), UiHelper.dp(act, 14), UiHelper.dp(act, 10));
-            if (selected) {
-                GradientDrawable selBg = new GradientDrawable();
-                selBg.setColor(accentSoft);
-                selBg.setStroke(UiHelper.dp(act, 1), accent);
-                selBg.setCornerRadius(UiHelper.dp(act, 12));
-                row.setBackground(selBg);
-            } else {
-                row.setBackgroundResource(android.R.drawable.list_selector_background);
-            }
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rlp.setMargins(0, UiHelper.dp(act, 2), 0, UiHelper.dp(act, 2));
-            row.setLayoutParams(rlp);
-
-            TextView tvName = new TextView(act);
-            tvName.setText(nm);
-            tvName.setTextColor(selected ? NexaTheme.textPrimary(true) : NexaTheme.textSecondary(true));
-            tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
-            tvName.setTypeface(NexaTheme.inter(act, selected ? 600 : 400));
-            tvName.setMaxLines(2);
-            tvName.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            nlp.setMarginEnd(UiHelper.dp(act, 8));
-            row.addView(tvName, nlp);
-
-            if (selected) {
-                TextView tvActive = new TextView(act);
-                tvActive.setText("●");
-                tvActive.setTextColor(accent);
-                tvActive.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
-                row.addView(tvActive);
-            }
-
-            row.setOnClickListener(v -> {
-                host.selectTrackEntry(isAudio, td);
-                host.showHud((isAudio ? "Audio: " : "Subtitle: ") + nm);
-                bs.dismiss();
-            });
-            list.addView(row);
-        }
-
-        if (tracks.isEmpty()) {
-            TextView empty = new TextView(act);
-            empty.setText(isAudio ? "No audio tracks available" : "No subtitles found");
-            empty.setTextColor(0xFF858992);
-            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            int p = UiHelper.dp(act, 10);
-            empty.setPadding(p, p, p, p);
-            list.addView(empty);
-        } else {
-            LinearLayout disableRow = new LinearLayout(act);
-            disableRow.setOrientation(LinearLayout.HORIZONTAL);
-            disableRow.setGravity(Gravity.CENTER_VERTICAL);
-            disableRow.setMinimumHeight(UiHelper.dp(act, 50));
-            disableRow.setPadding(UiHelper.dp(act, 14), UiHelper.dp(act, 8), UiHelper.dp(act, 14), UiHelper.dp(act, 8));
-            disableRow.setBackgroundResource(android.R.drawable.list_selector_background);
-            TextView tvDis = new TextView(act);
-            tvDis.setText("Disable");
-            tvDis.setTextColor(!anySelected ? 0xFFF2F3F5 : 0xFFA1A4AC);
-            tvDis.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
-            disableRow.addView(tvDis);
-            disableRow.setOnClickListener(v -> {
-                host.selectTrackEntry(isAudio, null);
-                host.showHud(isAudio ? "Audio Disabled" : "Subtitles Disabled");
-                bs.dismiss();
-            });
-            list.addView(disableRow);
-        }
-
-        TextView tvSync = root.findViewById(R.id.tvTrackSyncLabel);
-        View btnMinus = root.findViewById(R.id.btnTrackSyncMinus);
-        View btnPlus = root.findViewById(R.id.btnTrackSyncPlus);
-        Runnable refreshSyncLabel = () -> {
-            long delay = isAudio ? host.getAudioDelayMs() : host.getSubDelayMs();
-            tvSync.setText((isAudio ? "Audio Sync: " : "Subtitle Sync: ") + delay + " ms");
-        };
-        refreshSyncLabel.run();
-        btnMinus.setOnClickListener(v -> {
-            long next = (isAudio ? host.getAudioDelayMs() : host.getSubDelayMs()) - 100L;
-            if (isAudio) host.setAudioDelayMs(next);
-            else host.setSubDelayMs(next);
-            refreshSyncLabel.run();
-            host.showHud((isAudio ? "Audio Delay: " : "Sub Delay: ") + next + " ms");
-        });
-        btnPlus.setOnClickListener(v -> {
-            long next = (isAudio ? host.getAudioDelayMs() : host.getSubDelayMs()) + 100L;
-            if (isAudio) host.setAudioDelayMs(next);
-            else host.setSubDelayMs(next);
-            refreshSyncLabel.run();
-            host.showHud((isAudio ? "Audio Delay: " : "Sub Delay: ") + next + " ms");
-        });
-        tvSync.setOnClickListener(v -> {
-            if (isAudio) host.setAudioDelayMs(0L);
-            else host.setSubDelayMs(0L);
-            refreshSyncLabel.run();
-            host.showHud("Sync Reset (0 ms)");
-        });
-
-        TextView tvSettings = root.findViewById(R.id.tvTrackSettings);
-        tvSettings.setText(isAudio ? "Volume Boost & Audio Settings" : "Subtitle Appearance & Style");
-        root.findViewById(R.id.rowTrackSettings).setOnClickListener(v -> {
-            bs.dismiss();
-            if (isAudio) host.openAudioEffectDialog();
-            else showSubtitleAppearanceSheet(act, host);
-        });
-
-        bs.setOnDismissListener(d -> host.endModal(token));
-        bs.show();
-    }
 
     static void showAspectRatioPicker(PlayerActivity act, Host host) {
         final int token = host.beginModal();
@@ -934,6 +769,28 @@ final class PlayerDialogsHelper {
         BottomSheetDialog bs = new BottomSheetDialog(act);
         host.registerActiveDialog(bs);
         LinearLayout root = createSheetRoot(act, "Sleep Timer");
+        long remMs = host.getSleepTimerRemainingMs();
+        boolean atEnd = host.isSleepAtEnd();
+        boolean atQueueEnd = host.isSleepAtQueueEnd();
+        boolean anyActive = remMs > 0L || atEnd || atQueueEnd;
+
+        if (anyActive) {
+            TextView tvActiveStatus = new TextView(act);
+            String statusTxt;
+            if (remMs > 0L) {
+                statusTxt = "Timer active \u2022 pauses in " + host.formatTime(remMs);
+            } else if (atEnd) {
+                statusTxt = "Timer active \u2022 after current video";
+            } else {
+                statusTxt = "Timer active \u2022 at end of queue";
+            }
+            tvActiveStatus.setText(statusTxt);
+            tvActiveStatus.setTextColor(accent);
+            tvActiveStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            tvActiveStatus.setTypeface(NexaTheme.inter(act, 600));
+            tvActiveStatus.setPadding(UiHelper.dp(act, 4), 0, UiHelper.dp(act, 4), UiHelper.dp(act, 4));
+            root.addView(tvActiveStatus);
+        }
 
         String[] actNames = {"Pause Playback & Keep Player Open", "Pause & Close Player"};
         TextView actionRow = new TextView(act);
@@ -957,11 +814,15 @@ final class PlayerDialogsHelper {
         String[] opts = {"Off", "15 Minutes", "30 Minutes", "60 Minutes", "End of Current Video", "End of Queue", "Custom Minutes..."};
         for (int i = 0; i < opts.length; i++) {
             final int idx = i;
+            boolean rowSelected = (idx == 0 && !anyActive)
+                    || (idx == 4 && atEnd)
+                    || (idx == 5 && atQueueEnd);
             TextView row = new TextView(act);
-            row.setText(opts[i]);
-            row.setTextColor(0xFFF1F3F7);
+            row.setText(rowSelected ? ("\u25CF  " + opts[i]) : opts[i]);
+            row.setTextColor(rowSelected ? accent : 0xFFF1F3F7);
+            row.setTypeface(NexaTheme.inter(act, rowSelected ? 600 : 400));
             row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-            row.setMinimumHeight(UiHelper.dp(act, 38));
+            row.setMinimumHeight(UiHelper.dp(act, 40));
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(UiHelper.dp(act, 6), UiHelper.dp(act, 6), UiHelper.dp(act, 6), UiHelper.dp(act, 6));
             row.setOnClickListener(v -> {

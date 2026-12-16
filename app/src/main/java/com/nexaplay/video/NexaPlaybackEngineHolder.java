@@ -3,16 +3,21 @@ package com.nexaplay.video;
 import android.content.Context;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackParameters;
+import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
@@ -94,6 +99,155 @@ public final class NexaPlaybackEngineHolder {
     @Nullable public File tempIntentVideoFile;
 
     @Nullable public AttachedPlayerCallbacks attachedCallbacks;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    @Nullable private Context appContext;
+    private boolean headlessMode = false;
+    private boolean headlessExoEnded = false;
+    @Nullable private Player.Listener headlessExoListener;
+
+    public void setHeadlessMode(@Nullable Context context, boolean enabled) {
+        if (context != null) appContext = context.getApplicationContext();
+        headlessMode = enabled;
+        if (exoPlayer != null && headlessExoListener != null) {
+            try { exoPlayer.removeListener(headlessExoListener); } catch (Exception ignored) {}
+        }
+        if (enabled && attachedCallbacks == null) {
+            if (activeEngine == ENGINE_EXO && exoPlayer != null) {
+                attachHeadlessExoListener();
+            } else if (activeEngine == ENGINE_VLC && vlcPlayer != null) {
+                attachHeadlessVlcListener();
+            }
+        }
+    }
+
+    private void attachHeadlessExoListener() {
+        if (exoPlayer == null) return;
+        if (headlessExoListener == null) {
+            headlessExoListener = new Player.Listener() {
+                @Override
+                public void onPlaybackStateChanged(int playbackState) {
+                    if (!headlessMode || attachedCallbacks != null || activeEngine != ENGINE_EXO) return;
+                    if (playbackState == Player.STATE_ENDED && !headlessExoEnded) {
+                        headlessExoEnded = true;
+                        handleHeadlessPlaybackEnded();
+                    } else if (playbackState == Player.STATE_READY && exoPlayer != null) {
+                        headlessExoEnded = false;
+                        long dur = exoPlayer.getDuration();
+                        if (dur > 0 && dur != C.TIME_UNSET) totalLen = dur;
+                        applyAudioFxForExoSession(appContext, exoPlayer.getAudioSessionId());
+                    }
+                }
+
+                @Override
+                public void onIsPlayingChanged(boolean isPlaying) {
+                    if (!headlessMode || attachedCallbacks != null || activeEngine != ENGINE_EXO || exoPlayer == null) return;
+                    if (isPlaying) {
+                        isEnded = false;
+                        headlessExoEnded = false;
+                        isPausedByUser = false;
+                        updateSessionState(PlaybackState.STATE_PLAYING);
+                    } else if (exoPlayer.getPlaybackState() != Player.STATE_BUFFERING && !isEnded) {
+                        updateSessionState(PlaybackState.STATE_PAUSED);
+                    }
+                    if (appContext != null) NexaPlaybackService.updateIfRunning(appContext);
+                }
+
+                @Override
+                public void onAudioSessionIdChanged(int audioSessionId) {
+                    if (!headlessMode || attachedCallbacks != null || activeEngine != ENGINE_EXO) return;
+                    applyAudioFxForExoSession(appContext, audioSessionId);
+                }
+
+                @Override
+                public void onPlayerError(@NonNull androidx.media3.common.PlaybackException error) {
+                    if (!headlessMode || attachedCallbacks != null) return;
+                    isPausedByUser = true;
+                    updateSessionState(PlaybackState.STATE_ERROR);
+                    if (appContext != null) NexaPlaybackService.updateIfRunning(appContext);
+                }
+            };
+        }
+        try { exoPlayer.removeListener(headlessExoListener); } catch (Exception ignored) {}
+        exoPlayer.addListener(headlessExoListener);
+    }
+
+    private void attachHeadlessVlcListener() {
+        if (vlcPlayer == null) return;
+        vlcPlayer.setEventListener(ev -> mainHandler.post(() -> {
+            if (!headlessMode || attachedCallbacks != null || activeEngine != ENGINE_VLC || vlcPlayer == null) return;
+            if (ev.type == MediaPlayer.Event.LengthChanged) {
+                long len = ev.getLengthChanged();
+                if (len > 0) totalLen = len;
+            } else if (ev.type == MediaPlayer.Event.Playing) {
+                isEnded = false;
+                isPausedByUser = false;
+                updateSessionState(PlaybackState.STATE_PLAYING);
+                if (appContext != null) NexaPlaybackService.updateIfRunning(appContext);
+            } else if (ev.type == MediaPlayer.Event.Paused) {
+                isPausedByUser = true;
+                updateSessionState(PlaybackState.STATE_PAUSED);
+                if (appContext != null) NexaPlaybackService.updateIfRunning(appContext);
+            } else if (ev.type == MediaPlayer.Event.EndReached) {
+                handleHeadlessPlaybackEnded();
+            } else if (ev.type == MediaPlayer.Event.EncounteredError) {
+                isPausedByUser = true;
+                updateSessionState(PlaybackState.STATE_ERROR);
+                if (appContext != null) NexaPlaybackService.updateIfRunning(appContext);
+            }
+        }));
+    }
+
+    public void applyAudioFxForExoSession(@Nullable Context context, int sid) {
+        if (sid <= 0 || context == null) return;
+        PrefsManager pm = new PrefsManager(context.getApplicationContext());
+        int preset = pm.getEqPresetIndex();
+        eqPresetIndex = preset;
+        audioFxHelper.applyBoost(sid, volumeBoost, isMuted);
+        if (preset == 0) {
+            audioFxHelper.applyEqualizer(sid, 0, 12f, null);
+            return;
+        }
+        int bandCount = Math.max(10, MediaPlayer.Equalizer.getBandCount());
+        float[] amps;
+        float pre = 12f;
+        if (preset > 0 && preset <= MediaPlayer.Equalizer.getPresetCount()) {
+            MediaPlayer.Equalizer peq = MediaPlayer.Equalizer.createFromPreset(preset - 1);
+            pre = peq.getPreAmp();
+            amps = new float[bandCount];
+            for (int i = 0; i < bandCount; i++) amps[i] = peq.getAmp(i);
+        } else {
+            amps = pm.getEqBandAmps(bandCount);
+            pre = pm.getEqPreAmp();
+        }
+        audioFxHelper.applyEqualizer(sid, preset, pre, amps);
+    }
+
+    private void handleHeadlessPlaybackEnded() {
+        Context ctx = appContext;
+        if (ctx == null) return;
+        PrefsManager pm = new PrefsManager(ctx.getApplicationContext());
+        VideoItem finished = getCurrentPlaylistItem();
+        if (finished != null && !finished.isVaultItem && finished.path != null) {
+            pm.savePosition(finished.path, 0L);
+            pm.setCompleted(finished.path, true);
+        }
+        boolean hasList = PlaylistHolder.currentList != null && !PlaylistHolder.currentList.isEmpty();
+        boolean hasNext = hasList && PlaylistHolder.currentIndex + 1 < PlaylistHolder.currentList.size();
+        if (repeatMode == 1 && hasList) {
+            playHeadlessCurrentIndex(ctx);
+        } else if (hasNext && (pm.isAutoNext() || repeatMode == 2)) {
+            PlaylistHolder.currentIndex++;
+            playHeadlessCurrentIndex(ctx);
+        } else if (repeatMode == 2 && hasList) {
+            PlaylistHolder.currentIndex = 0;
+            playHeadlessCurrentIndex(ctx);
+        } else {
+            isEnded = true;
+            isPausedByUser = true;
+            updateSessionState(PlaybackState.STATE_STOPPED);
+            NexaPlaybackService.updateIfRunning(ctx);
+        }
+    }
 
     public void setActiveVaultPfd(@Nullable android.os.ParcelFileDescriptor pfd) {
         if (activeVaultPfd != null && activeVaultPfd != pfd) {
@@ -209,12 +363,13 @@ public final class NexaPlaybackEngineHolder {
     }
 
     public void handlePlayPauseFromService(Context context) {
+        if (context != null) appContext = context.getApplicationContext();
         AttachedPlayerCallbacks cb = attachedCallbacks;
         if (cb != null) {
             cb.onServicePlayPause();
             return;
         }
-        if (isPlaybackRunning() || !isPausedByUser) {
+        if (isPlaybackRunning() || (!isPausedByUser && !isEnded)) {
             isPausedByUser = true;
             try {
                 if (activeEngine == ENGINE_EXO && exoPlayer != null) exoPlayer.pause();
@@ -223,12 +378,22 @@ public final class NexaPlaybackEngineHolder {
             if (activeEngine == ENGINE_VLC) abandonAudioFocusCompat(context);
             updateSessionState(PlaybackState.STATE_PAUSED);
         } else {
+            boolean wasEnded = isEnded;
             isPausedByUser = false;
             isEnded = false;
+            headlessExoEnded = false;
+            if (wasEnded && activeEngine == ENGINE_VLC && vlcPlayer != null) {
+                playHeadlessCurrentIndex(context);
+                return;
+            }
             syncHeadlessAudioFocus(context, true);
             try {
-                if (activeEngine == ENGINE_EXO && exoPlayer != null) exoPlayer.play();
-                else if (vlcPlayer != null) vlcPlayer.play();
+                if (activeEngine == ENGINE_EXO && exoPlayer != null) {
+                    if (wasEnded) exoPlayer.seekTo(0L);
+                    exoPlayer.play();
+                } else if (vlcPlayer != null) {
+                    vlcPlayer.play();
+                }
             } catch (Exception ignored) {}
             updateSessionState(PlaybackState.STATE_PLAYING);
         }
@@ -264,7 +429,22 @@ public final class NexaPlaybackEngineHolder {
         }
     }
 
+    private void updateSessionMetadata(VideoItem item) {
+        if (mediaSession == null || item == null) return;
+        try {
+            String title = item.isVaultItem ? "Private Video" : (item.title != null ? item.title : "Media");
+            String artist = item.isVaultItem ? "Private Vault" : (item.folderName != null ? item.folderName : "Zynk Player");
+            MediaMetadata md = new MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+                    .putLong(MediaMetadata.METADATA_KEY_DURATION, Math.max(totalLen, item.duration))
+                    .build();
+            mediaSession.setMetadata(md);
+        } catch (Exception ignored) {}
+    }
+
     private void playHeadlessCurrentIndex(Context context) {
+        if (context != null) appContext = context.getApplicationContext();
         VideoItem item = getCurrentPlaylistItem();
         if (item == null) return;
         boolean isVault = item.isVaultItem && item.vaultFileName != null && !item.vaultFileName.isEmpty();
@@ -283,6 +463,7 @@ public final class NexaPlaybackEngineHolder {
         totalLen = Math.max(0L, item.duration);
         isPausedByUser = false;
         isEnded = false;
+        headlessExoEnded = false;
         PlaylistHolder.lastPlayedPath = item.path;
         PrefsManager pm = new PrefsManager(context.getApplicationContext());
         long startPos = 0L;
@@ -291,10 +472,12 @@ public final class NexaPlaybackEngineHolder {
             pm.markWatched(item.path);
             startPos = pm.isResumeEnabled() ? PrefsManager.computeResumeBackstepMs(pm.getPosition(item.path), item.duration) : 0L;
         }
+        updateSessionMetadata(item);
 
         syncHeadlessAudioFocus(context, true);
         try {
             if (activeEngine == ENGINE_EXO && exoPlayer != null) {
+                attachHeadlessExoListener();
                 Uri uri = (isVault || playPath.startsWith("content://")) ? Uri.parse(playPath) : Uri.fromFile(new File(playPath));
                 MediaItem mediaItem = new MediaItem.Builder().setUri(uri).build();
                 if (isVault) {
@@ -306,11 +489,14 @@ public final class NexaPlaybackEngineHolder {
                     exoPlayer.setMediaItem(mediaItem, startPos);
                 }
                 exoPlayer.prepare();
-                exoPlayer.setPlaybackParameters(new PlaybackParameters(currentSpeed));
+                float pitch = pm.isPitchPreserveSpeed() ? 1.0f : currentSpeed;
+                exoPlayer.setPlaybackParameters(new PlaybackParameters(currentSpeed, pitch));
                 exoPlayer.setVolume(isMuted ? 0f : 1f);
+                applyAudioFxForExoSession(context, exoPlayer.getAudioSessionId());
                 exoPlayer.setPlayWhenReady(true);
                 updateSessionState(PlaybackState.STATE_PLAYING);
             } else if (activeEngine == ENGINE_VLC && libVLC != null && vlcPlayer != null) {
+                attachHeadlessVlcListener();
                 if (vlcCurrentMedia != null) {
                     try { vlcCurrentMedia.release(); } catch (Exception ignored) {}
                     vlcCurrentMedia = null;
@@ -318,7 +504,7 @@ public final class NexaPlaybackEngineHolder {
                 Media m;
                 if (isVault) {
                     VaultManager vm = new VaultManager(context.getApplicationContext());
-                    android.os.ParcelFileDescriptor pfd = vm.openStreamingPipe(item);
+                    android.os.ParcelFileDescriptor pfd = vm.openSeekableVaultFd(item);
                     if (pfd == null) return;
                     setActiveVaultPfd(pfd);
                     m = new Media(libVLC, pfd.getFileDescriptor());
@@ -433,8 +619,12 @@ public final class NexaPlaybackEngineHolder {
     }
 
     public void stopAndReleasePlayerOnly() {
+        headlessMode = false;
         audioFxHelper.release();
         if (exoPlayer != null) {
+            if (headlessExoListener != null) {
+                try { exoPlayer.removeListener(headlessExoListener); } catch (Exception ignored) {}
+            }
             try { exoPlayer.stop(); } catch (Exception ignored) {}
             try { exoPlayer.release(); } catch (Exception ignored) {}
             exoPlayer = null;

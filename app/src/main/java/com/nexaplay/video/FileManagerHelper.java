@@ -454,9 +454,25 @@ final class FileManagerHelper {
         if (deleted) {
             ArrayList<String> scans = new ArrayList<>();
             scans.add(item.path);
+            deleteCompanionSubtitles(f, scans);
             scanPathsAsync(ctx, scans);
         }
         return deleted;
+    }
+
+    static void deleteCompanionSubtitlesForItems(Context ctx, @Nullable List<VideoItem> items) {
+        if (items == null || items.isEmpty()) return;
+        ArrayList<String> scans = new ArrayList<>();
+        for (VideoItem item : items) {
+            if (item == null || item.path == null || item.path.startsWith("content://")) continue;
+            File videoFile = new File(item.path);
+            if (!videoFile.exists()) {
+                deleteCompanionSubtitles(videoFile, scans);
+            }
+        }
+        if (ctx != null && !scans.isEmpty()) {
+            scanPathsAsync(ctx, scans);
+        }
     }
 
     static ArrayList<Uri> resolveMediaStoreUris(Context ctx, @Nullable List<VideoItem> items) {
@@ -692,6 +708,20 @@ final class FileManagerHelper {
                     scanPaths.add(srcSub.getAbsolutePath());
                     scanPaths.add(dstSub.getAbsolutePath());
                 }
+            }
+        }
+    }
+
+    private static void deleteCompanionSubtitles(File videoFile, @Nullable List<String> scanPaths) {
+        if (videoFile == null) return;
+        File dir = videoFile.getParentFile();
+        if (dir == null || !dir.isDirectory()) return;
+        String stem = fileStem(videoFile.getName());
+        if (stem.isEmpty()) return;
+        for (String ext : SUB_EXTS) {
+            File sub = new File(dir, stem + ext);
+            if (sub.isFile() && sub.delete() && scanPaths != null) {
+                scanPaths.add(sub.getAbsolutePath());
             }
         }
     }

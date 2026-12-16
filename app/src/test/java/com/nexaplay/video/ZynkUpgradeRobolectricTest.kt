@@ -28,7 +28,7 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.IvParameterSpec
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [36])
 class ZynkUpgradeRobolectricTest {
 
     @Test
@@ -797,25 +797,26 @@ class ZynkUpgradeRobolectricTest {
 
         fun readResFile(rel: String): String = listOf(File("src/main/$rel"), File("app/src/main/$rel")).first { it.exists() }.readText()
 
-        // 1. Launcher background matches new logo background (#222222) and splash uses sheet surface color (@color/nexa_surface_elevated)
+        // 1. Launcher background matches new logo background (#222222) and splash uses vector logo & card surface color
         val launcherBgXml = readResFile("res/drawable/ic_launcher_bg.xml")
         assertTrue(launcherBgXml.contains("#222222"))
         val launcherFgXml = readResFile("res/drawable/ic_launcher_fg.xml")
-        assertTrue(launcherFgXml.contains("zynk_launcher_icon"))
+        assertTrue(launcherFgXml.contains("<vector"))
+        assertTrue(launcherFgXml.contains("#FF5F2F"))
 
         val splashXml = readResFile("res/drawable/bg_launch_splash.xml")
-        assertTrue(splashXml.contains("@color/nexa_surface_elevated"))
+        assertTrue(splashXml.contains("#222222"))
         assertTrue(splashXml.contains("@drawable/ic_launcher_splash_art"))
 
         val v31StylesXml = readResFile("res/values-v31/styles.xml")
-        assertTrue(v31StylesXml.contains("@color/nexa_surface_elevated"))
+        assertTrue(v31StylesXml.contains("@color/nexa_card_pressed"))
         assertTrue(v31StylesXml.contains("@drawable/ic_launcher_splash_art"))
 
         // 2. Dialog rounded drawable has NO stroke border
         val dialogBgXml = readResFile("res/drawable/bg_dialog_rounded.xml")
         assertFalse("Dialog background must not have edge stroke", dialogBgXml.contains("<stroke"))
 
-        // 3. Bottom-anchored pill dialog layout & centered button labels
+        // 3. Centered reduced-size pill dialog layout & borderless themed progress dialogs
         val act = org.robolectric.Robolectric.buildActivity(androidx.appcompat.app.AppCompatActivity::class.java).create().get()
         act.setTheme(R.style.AppTheme)
         val moveDlg = UiHelper.showConfirmPillDialog(
@@ -832,7 +833,37 @@ class ZynkUpgradeRobolectricTest {
         assertEquals("Cancel", btnMoveCancel.text.toString())
         assertEquals(android.view.Gravity.CENTER, btnMove.gravity and android.view.Gravity.CENTER)
         assertEquals(android.view.Gravity.CENTER, btnMoveCancel.gravity and android.view.Gravity.CENTER)
+        val moveWin = moveDlg.window!!
+        assertEquals(android.view.Gravity.CENTER, moveWin.attributes.gravity)
+        assertTrue(moveWin.attributes.width <= UiHelper.dp(act, 380f))
+        assertTrue(moveWin.decorView.background is android.graphics.drawable.GradientDrawable)
         moveDlg.dismiss()
+
+        fun collectTexts(root: android.view.View): List<String> {
+            val out = mutableListOf<String>()
+            if (root is android.widget.TextView && root.visibility == android.view.View.VISIBLE) {
+                val txt = root.text.toString()
+                if (txt.isNotEmpty()) out.add(txt)
+            }
+            if (root is android.view.ViewGroup) {
+                for (i in 0 until root.childCount) out.addAll(collectTexts(root.getChildAt(i)))
+            }
+            return out
+        }
+
+        val vaultProg = UiHelper.showProgressDialog(act, pm, "Moving to Vault", "Locking 1 video...")
+        val progWin = vaultProg.window!!
+        val vaultTexts = collectTexts(progWin.decorView)
+        assertEquals(listOf("Moving to Vault", "Locking 1 video..."), vaultTexts)
+        assertEquals(android.view.Gravity.CENTER, progWin.attributes.gravity)
+        assertTrue(progWin.decorView.background is android.graphics.drawable.GradientDrawable)
+        vaultProg.dismiss()
+
+        val unlockProg = MainFileOpsHelper.showWaitDialog(act, pm, "Unlocking", "Restoring to Zynk Vault...")
+        val unlockTexts = collectTexts(unlockProg.window!!.decorView)
+        assertEquals(listOf("Unlocking", "Restoring to Zynk Vault..."), unlockTexts)
+        assertEquals(android.view.Gravity.CENTER, unlockProg.window!!.attributes.gravity)
+        unlockProg.dismiss()
 
         // 4. Verify folder delete label, warning strings, Vault thumbnails & recovery key UI polish in sources
         val srcDir = listOf(File("src/main/java/com/nexaplay/video"), File("app/src/main/java/com/nexaplay/video")).first { it.isDirectory }
@@ -852,6 +883,129 @@ class ZynkUpgradeRobolectricTest {
         assertTrue(vaultSrc.contains("boolean show = unlocked && inPickerFolders && openPickerFolder != null && !pickerFolderVideos.isEmpty();"))
     }
 
+    @Test
+    fun bookmarkRapidMutation_handlesQuickAddUpdateRemoveWithoutStaleOverwrite() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val db = ZynkDatabase.createInMemory(ctx)
+        val prefs = ctx.getSharedPreferences("zynk_bm_race_prefs", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+
+        val repo = ZynkMediaRepository.createForTests(ctx, db, prefs)
+        val fired = java.util.concurrent.atomic.AtomicInteger(0)
+        val listener = Runnable { fired.incrementAndGet() }
+        repo.addHydrationListener(listener)
+        repo.ensureHydratedBlocking()
+        assertEquals(1, fired.get())
+        repo.removeHydrationListener(listener)
+
+        val videoPath = "/storage/emulated/0/Movies/race_test.mp4"
+        repo.addBookmark(videoPath, 10_000L, "First")
+        repo.addBookmark(videoPath, 25_000L, "Second")
+        repo.updateBookmarkLabel(videoPath, 1, "Updated Second")
+        repo.removeBookmark(videoPath, 0)
+        repo.flushPendingForTests()
+
+        val saved = repo.getBookmarks(videoPath)
+        assertEquals(1, saved.size)
+        assertEquals(25_000L, saved[0].positionMs)
+        assertEquals("Updated Second", saved[0].label)
+
+        db.close()
+    }
+
+    @Test
+    fun companionSubtitleDeletionAndEmptyDirCleanup_workProperly() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val rootDir = kotlin.io.path.createTempDirectory("zynk_sub_clean_test").toFile()
+        try {
+            val emptyDir = File(rootDir, "EmptyFolder").apply { mkdirs() }
+            val nonEmptyDir = File(rootDir, "KeepFolder").apply { mkdirs() }
+            val videoFile = File(nonEmptyDir, "episode.mp4").apply { writeText("vid") }
+            val srtFile = File(nonEmptyDir, "episode.srt").apply { writeText("1\n00:00:01,000 --> 00:00:02,000\nLine") }
+            val vttFile = File(nonEmptyDir, "episode.vtt").apply { writeText("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nLine") }
+            val keepFile = File(nonEmptyDir, "notes.txt").apply { writeText("keep") }
+
+            val item = VideoItem().apply {
+                title = "episode.mp4"
+                path = videoFile.absolutePath
+            }
+            assertTrue(FileManagerHelper.deleteVideoFromDevice(ctx, item))
+            assertFalse(videoFile.exists())
+            assertFalse(srtFile.exists())
+            assertFalse(vttFile.exists())
+            assertTrue(keepFile.exists())
+
+            MainFileOpsHelper.deleteEmptyDirs(listOf(emptyDir, nonEmptyDir))
+            assertFalse(emptyDir.exists())
+            assertTrue(nonEmptyDir.exists())
+        } finally {
+            rootDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun securityPrivacyAndSubtitleLock_behaveAsDesigned() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val pm = PrefsManager(ctx)
+
+        // 1. SubtitleOverlayView blocks interaction while Kid/Screen Lock is active
+        val overlay = SubtitleOverlayView(ctx)
+        overlay.visibility = android.view.View.VISIBLE
+        overlay.setInteractionLocked(true)
+        val down = android.view.MotionEvent.obtain(0L, 0L, android.view.MotionEvent.ACTION_DOWN, 10f, 10f, 0)
+        assertFalse(overlay.onTouchEvent(down))
+        down.recycle()
+
+        // 2. EmbeddedSubtitleExtractor clamps overlapping sequential raw cue end timestamps
+        val track = EmbeddedSubtitleExtractor.ExtractedTrack(0, 1)
+        track.addSequentialRawCue(1_000L, 5_000L, "First")
+        track.addSequentialRawCue(2_500L, 3_000L, "Second")
+        val cues = track.getCuesSnapshot()
+        assertEquals(2, cues.size)
+        assertEquals(2_500L, cues[0].endMs)
+        assertEquals("First", cues[0].text)
+        assertEquals(2_500L, cues[1].startMs)
+
+        // 3. Vault MediaSession metadata masks real filename & folder
+        val session = PlayerMediaSessionHelper.createMediaSession(ctx, object : PlayerMediaSessionHelper.SessionActions {
+            override fun onPlay() {}
+            override fun onPause() {}
+            override fun onSkipToNext() {}
+            override fun onSkipToPrevious() {}
+            override fun onFastForward() {}
+            override fun onRewind() {}
+            override fun onSeekTo(pos: Long) {}
+        })
+        assertNotNull(session)
+        val vaultItem = VideoItem().apply {
+            isVaultItem = true
+            title = "SecretPersonalClip.mp4"
+            folderName = "MySecretFolder"
+            duration = 12_000L
+        }
+        val md = PlayerMediaSessionHelper.buildMediaMetadata(vaultItem, 12_000L)
+        assertEquals("Private Video", md.getString(android.media.MediaMetadata.METADATA_KEY_TITLE))
+        assertEquals("Private Vault", md.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST))
+        PlayerMediaSessionHelper.updateMediaSessionMetadata(session, vaultItem, 12_000L)
+        session?.release()
+
+        // 4. PrefsManager.resetAll preserves security/lock flags while resetting playback settings
+        pm.raw().edit()
+            .putBoolean("app_lock_enabled", true)
+            .putBoolean("vault_bio_enabled", true)
+            .putInt("seek_sec", 30)
+            .commit()
+        pm.resetAll()
+        assertTrue(pm.raw().getBoolean("app_lock_enabled", false))
+        assertTrue(pm.raw().getBoolean("vault_bio_enabled", false))
+        assertEquals(10, pm.seekSec)
+
+        // 5. NexaApp lock suppression toggle
+        NexaApp.suppressNextBackgroundLock()
+        NexaApp.clearBackgroundLockSuppression()
+        assertTrue(NexaApp.getSessionGeneration() >= 0L)
+    }
+
     private fun containsSlice(haystack: ByteArray, needle: ByteArray): Boolean {
         if (needle.isEmpty() || haystack.size < needle.size) return false
         outer@ for (i in 0..(haystack.size - needle.size)) {
@@ -863,5 +1017,6 @@ class ZynkUpgradeRobolectricTest {
         return false
     }
 }
+
 
 

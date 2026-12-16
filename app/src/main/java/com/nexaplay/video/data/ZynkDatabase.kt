@@ -35,7 +35,6 @@ abstract class ZynkDatabase : RoomDatabase() {
                     ZynkDatabase::class.java,
                     DB_NAME
                 )
-                    .fallbackToDestructiveMigration(true)
                     .build()
                     .also { INSTANCE = it }
             }

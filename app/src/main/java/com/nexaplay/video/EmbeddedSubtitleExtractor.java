@@ -75,6 +75,19 @@ public final class EmbeddedSubtitleExtractor {
             cues.add(pos, cue);
         }
 
+        public synchronized void addSequentialRawCue(long startMs, long fallbackDurMs, @NonNull String text) {
+            if (text.isEmpty() || fallbackDurMs <= 0L) return;
+            int n = cues.size();
+            if (n > 0) {
+                SubtitleCueParser.Cue prev = cues.get(n - 1);
+                if (prev.startMs < startMs && prev.endMs > startMs) {
+                    long clampedEnd = Math.max(prev.startMs + 250L, startMs);
+                    cues.set(n - 1, new SubtitleCueParser.Cue(prev.startMs, clampedEnd, prev.text));
+                }
+            }
+            addCue(new SubtitleCueParser.Cue(startMs, startMs + fallbackDurMs, text));
+        }
+
         public synchronized int getCueCount() {
             return cues.size();
         }
@@ -124,13 +137,11 @@ public final class EmbeddedSubtitleExtractor {
             @NonNull Listener listener) {
         final Context appCtx = ctx.getApplicationContext();
         final ExtractionHandle handle = new ExtractionHandle();
-        if (playPath.startsWith(VaultCipherDataSource.SCHEME + "://")) {
-            return handle;
-        }
+        final boolean isVault = playPath.startsWith(VaultCipherDataSource.SCHEME + "://");
         EXTRACTOR_EXEC.execute(() -> {
             if (handle.isCancelled()) return;
-            File cacheDir = new File(appCtx.getCacheDir(), SUB_CACHE_DIR);
-            File cacheFile = resolveCacheFile(cacheDir, playPath);
+            File cacheDir = isVault ? null : new File(appCtx.getCacheDir(), SUB_CACHE_DIR);
+            File cacheFile = isVault ? null : resolveCacheFile(cacheDir, playPath);
             if (cacheFile != null && cacheFile.isFile()) {
                 List<ExtractedTrack> cached = readCacheFile(cacheFile);
                 if (cached != null) {
@@ -305,13 +316,17 @@ public final class EmbeddedSubtitleExtractor {
             @NonNull String playPath,
             @NonNull ExtractionHandle handle,
             @NonNull Listener listener) {
-        Uri uri = playPath.startsWith("content://") ? Uri.parse(playPath) : Uri.fromFile(new File(playPath));
-        DataSource dataSource = new DefaultDataSource.Factory(ctx).createDataSource();
+        boolean isVault = playPath.startsWith(VaultCipherDataSource.SCHEME + "://");
+        Uri uri = (isVault || playPath.startsWith("content://")) ? Uri.parse(playPath) : Uri.fromFile(new File(playPath));
+        DataSource dataSource = isVault
+                ? new VaultCipherDataSource(new VaultManager(ctx))
+                : new DefaultDataSource.Factory(ctx).createDataSource();
         ArrayList<ExtractedTrack> discoveredTracks = new ArrayList<>();
         try {
             long len = dataSource.open(new DataSpec(uri));
             ExtractorInput input = new DefaultExtractorInput(dataSource, 0L, len);
-            DefaultExtractorsFactory factory = new DefaultExtractorsFactory();
+            DefaultExtractorsFactory factory = new DefaultExtractorsFactory()
+                    .setTextTrackTranscodingEnabled(true);
             Extractor[] candidates = factory.createExtractors(uri, Collections.emptyMap());
             Extractor matched = null;
             for (Extractor cand : candidates) {
@@ -530,7 +545,7 @@ public final class EmbeddedSubtitleExtractor {
                     String cleaned = raw.replaceAll("\\{[^}]*\\}", "").replaceAll("<[^>]+>", "").trim();
                     if (!cleaned.isEmpty()) {
                         long startMs = Math.max(0L, timeUs / 1000L);
-                        track.addCue(new SubtitleCueParser.Cue(startMs, startMs + 3500L, cleaned));
+                        track.addSequentialRawCue(startMs, 3500L, cleaned);
                     }
                 }
             }

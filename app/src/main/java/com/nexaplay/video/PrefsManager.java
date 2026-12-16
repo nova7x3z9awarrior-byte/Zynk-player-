@@ -441,6 +441,18 @@ public class PrefsManager {
     }
 
     // --- Bookmarks ---
+    public boolean isRepoHydrated() {
+        return repo.isHydrated();
+    }
+
+    public void addRepoHydrationListener(Runnable listener) {
+        if (listener != null) repo.addHydrationListener(listener);
+    }
+
+    public void removeRepoHydrationListener(Runnable listener) {
+        if (listener != null) repo.removeHydrationListener(listener);
+    }
+
     public ArrayList<BookmarkItem> getBookmarks(String path) {
         if (path == null) return new ArrayList<>();
         ArrayList<BookmarkItem> fromRepo = repo.getBookmarks(path);
@@ -870,7 +882,7 @@ public class PrefsManager {
                 "autohide_ms", "vol_side", "bright_side", "v_sens", "pinch_sens",
                 "long_press_speed", "g_tap", "g_dbl", "g_seek", "g_bright", "g_vol",
                 "g_pinch", "g_long", "kid_lock_def", "short_clip_sec", "long_clip_min",
-                "show_hidden", "show_ext", "app_lock_enabled", "vault_bio_enabled",
+                "show_hidden", "show_ext",
                 "sw_audio_decoder", "quick_tools_cfg_v3", "player_ui_scale_v1",
                 "vf_bright", "vf_contrast", "vf_sat", "vf_hue", "vf_gamma", "vf_deinterlace",
                 "eq_preset_idx", "eq_preamp", "eq_custom_bands", "eq_saved_presets",

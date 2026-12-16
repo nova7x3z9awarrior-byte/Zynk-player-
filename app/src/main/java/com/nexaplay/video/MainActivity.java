@@ -125,6 +125,10 @@ public class MainActivity extends AppCompatActivity {
 
     private static volatile boolean libraryLoaded = false, appSessionUnlocked = false;
     private boolean appLockPromptShowing = false;
+
+    public static void lockAppSession() {
+        appSessionUnlocked = false;
+    }
     private static volatile boolean startupPreloadStarted = false;
     private static final ExecutorService preloadExec = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "nexa-cache-preload");
@@ -147,6 +151,8 @@ public class MainActivity extends AppCompatActivity {
     private int pendingMainVaultQConfirmedCount = 0;
     private int pendingMainVaultQOriginalCount = 0;
     private final ArrayDeque<PendingIntent> pendingDeleteQQueue = new ArrayDeque<>();
+    private final ArrayList<File> pendingDeleteFolderDirs = new ArrayList<>();
+    private final ArrayList<VideoItem> pendingDeleteMediaItems = new ArrayList<>();
     private int pendingDeleteQConfirmed = 0;
     private FolderItem openFolder = null;
     private boolean resumeFabHiddenByScroll = false;
@@ -164,11 +170,14 @@ public class MainActivity extends AppCompatActivity {
                     return;
                 }
                 if (result != null && result.getResultCode() == RESULT_OK) {
+                    finalizePostScopedDeleteCleanupAsync();
                     clearSelections();
                     markLibraryDirty();
                     loadVideos(false);
                     Toast.makeText(this, "Removed selected media", Toast.LENGTH_SHORT).show();
                 } else {
+                    pendingDeleteFolderDirs.clear();
+                    pendingDeleteMediaItems.clear();
                     Toast.makeText(this, "Delete cancelled", Toast.LENGTH_SHORT).show();
                 }
             });
@@ -543,6 +552,8 @@ public class MainActivity extends AppCompatActivity {
                 boolean nextDark = !prefs.isDarkMode();
                 prefs.setDarkMode(nextDark);
                 lastAppliedDark = nextDark;
+                AppCompatDelegate.setDefaultNightMode(
+                        nextDark ? AppCompatDelegate.MODE_NIGHT_YES : AppCompatDelegate.MODE_NIGHT_NO);
                 if (meDarkModeSwitch != null) {
                     NexaTheme.updatePillSwitch(meDarkModeSwitch, nextDark, nextDark, prefs.getAccentColor(), true);
                 }
@@ -1637,7 +1648,12 @@ public class MainActivity extends AppCompatActivity {
                     : Build.VERSION.SDK_INT >= 33
                     ? new String[]{Manifest.permission.READ_MEDIA_VIDEO}
                     : new String[]{Manifest.permission.READ_EXTERNAL_STORAGE};
-            ActivityCompat.requestPermissions(this, perms, 101);
+            try {
+                NexaApp.suppressNextBackgroundLock();
+                ActivityCompat.requestPermissions(this, perms, 101);
+            } catch (Exception e) {
+                NexaApp.clearBackgroundLockSuppression();
+            }
         } else {
             loadVideos(prefs.isInitialScanDone());
         }
@@ -2031,6 +2047,7 @@ public class MainActivity extends AppCompatActivity {
             filteredFolders.addAll(allFolders);
             attachFolderAdapter();
         }
+        pruneSelectionsToVisible();
         updateBatchBar();
         restoreScrollStateForKey(destKey, preservedScroll);
     }
@@ -2039,6 +2056,7 @@ public class MainActivity extends AppCompatActivity {
         filteredVideos.clear();
         filteredVideos.addAll(MediaLibraryScanner.filterVideos(currentVideos, currentSearchQuery, filterSpec));
         attachVideoAdapter();
+        pruneSelectionsToVisible();
     }
 
     private void showSettingsTab() {
@@ -2224,7 +2242,9 @@ public class MainActivity extends AppCompatActivity {
                                 loadVideos(false);
                             }
                             if (!failedTargets.isEmpty()) {
-                                requestScopedMediaDelete(failedTargets);
+                                ArrayList<File> dirs = new ArrayList<>();
+                                if (folderDir != null) dirs.add(folderDir);
+                                requestScopedMediaDelete(failedTargets, dirs);
                             }
                         });
                     });
@@ -2298,11 +2318,13 @@ public class MainActivity extends AppCompatActivity {
                             pendingMainVaultRollback.clear();
                             pendingMainVaultRollback.addAll(pendingScoped);
                             pendingMainVaultImmediateCount = removedPaths.size();
+                            NexaApp.suppressNextBackgroundLock();
                             vaultMoveDeleteLauncher.launch(new IntentSenderRequest.Builder(
                                     MediaStore.createDeleteRequest(getContentResolver(), uris).getIntentSender()
                             ).build());
                             launched = true;
                         } catch (Exception ignored) {
+                            NexaApp.clearBackgroundLockSuppression();
                             pendingMainVaultRollback.clear();
                             pendingMainVaultImmediateCount = 0;
                         }
@@ -2333,21 +2355,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private AlertDialog showWaitDialog(String title, String message) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.HORIZONTAL);
-        box.setGravity(Gravity.CENTER_VERTICAL);
-        int p = UiHelper.dp(this, 20);
-        box.setPadding(p, p, p, p);
-        ProgressBar pb = new ProgressBar(this);
-        box.addView(pb, new LinearLayout.LayoutParams(UiHelper.dp(this, 28), UiHelper.dp(this, 28)));
-        TextView tv = new TextView(this);
-        tv.setText(message);
-        tv.setTextColor(NexaTheme.inkPrimary(prefs.isDarkMode()));
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        tv.setTypeface(NexaTheme.inter(this, 400));
-        tv.setPadding(UiHelper.dp(this, 14), 0, 0, 0);
-        box.addView(tv);
-        return UiHelper.showDialog(UiHelper.dialogBuilder(this).setTitle(title).setView(box).setCancelable(false));
+        return MainFileOpsHelper.showWaitDialog(this, prefs, title, message);
     }
 
     private void showVideoSheet(VideoItem item) {
@@ -2456,37 +2464,14 @@ public class MainActivity extends AppCompatActivity {
                     else {
                         ArrayList<VideoItem> singleList = new ArrayList<>();
                         singleList.add(item);
-                        requestScopedMediaDelete(singleList);
+                        requestScopedMediaDelete(singleList, null);
                     }
                 }));
         bs.show();
     }
 
-    private Uri resolveShareUri(VideoItem item) {
-        if (item == null || item.path == null) return null;
-        if (item.path.startsWith("content://")) return Uri.parse(item.path);
-        if (item.id != null) {
-            try {
-                return ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, Long.parseLong(item.id));
-            } catch (Exception ignored) {}
-        }
-        try {
-            return FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", new File(item.path));
-        } catch (Exception ignored) {}
-        return null;
-    }
-
     private void shareSingleItem(VideoItem item) {
-        Uri uri = resolveShareUri(item);
-        if (uri == null) {
-            Toast.makeText(this, "Unable to share this file", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        Intent sh = new Intent(Intent.ACTION_SEND);
-        sh.setType("video/*");
-        sh.putExtra(Intent.EXTRA_STREAM, uri);
-        sh.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        startActivity(Intent.createChooser(sh, "Share Video"));
+        MainFileOpsHelper.shareSingleItem(this, item);
     }
 
     private boolean renameMediaItem(VideoItem item, String newName) {
@@ -2498,51 +2483,11 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void promptAddToPlaylist(ArrayList<VideoItem> items) {
-        ArrayList<String> existing = prefs.getPlaylistNames();
-        if (!existing.isEmpty()) {
-            String[] opts = new String[existing.size() + 1];
-            for (int i = 0; i < existing.size(); i++) opts[i] = existing.get(i);
-            opts[existing.size()] = "+ Create new playlist";
-            UiHelper.showDialog(UiHelper.dialogBuilder(this)
-                    .setTitle("Add to Playlist")
-                    .setItems(opts, (d, w) -> {
-                        if (w < existing.size()) {
-                            prefs.addToPlaylist(existing.get(w), items);
-                            Toast.makeText(this, "Added to " + existing.get(w), Toast.LENGTH_SHORT).show();
-                        } else {
-                            promptNewPlaylistForItems(items);
-                        }
-                    }));
-        } else {
-            promptNewPlaylistForItems(items);
-        }
-    }
-
-    private void promptNewPlaylistForItems(ArrayList<VideoItem> items) {
-        EditText et = UiHelper.styledInput(this, "Playlist name", null);
-        UiHelper.showDialog(UiHelper.dialogBuilder(this)
-                .setTitle("New Playlist")
-                .setView(UiHelper.wrapDialogInput(this, et))
-                .setPositiveButton("Add", (d, w) -> {
-                    String n = et.getText().toString().trim();
-                    if (!n.isEmpty()) { prefs.addToPlaylist(n, items); Toast.makeText(this, "Added to " + n, Toast.LENGTH_SHORT).show(); }
-                })
-                .setNegativeButton("Cancel", null));
+        MainFileOpsHelper.promptAddToPlaylist(this, prefs, items);
     }
 
     private void shareMultiple(ArrayList<VideoItem> list) {
-        ArrayList<Uri> uris = new ArrayList<>();
-        for (VideoItem vi : list) {
-            Uri u = resolveShareUri(vi);
-            if (u != null) uris.add(u);
-        }
-        if (!uris.isEmpty()) {
-            Intent i = new Intent(Intent.ACTION_SEND_MULTIPLE);
-            i.setType("*/*");
-            i.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
-            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(i, "Share Media"));
-        }
+        MainFileOpsHelper.shareMultiple(this, list);
     }
 
     private boolean isSelectionActive() {
@@ -2735,6 +2680,12 @@ public class MainActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btnActionDelete).setOnClickListener(v -> {
+            ArrayList<FolderItem> selectedFolders = getSelectedFolders();
+            ArrayList<File> folderDirs = new ArrayList<>();
+            for (FolderItem sf : selectedFolders) {
+                File dir = FileManagerHelper.resolveFolderDirectory(sf);
+                if (dir != null) folderDirs.add(dir);
+            }
             ArrayList<VideoItem> targets = getSelectedTargetVideos();
             if (targets.isEmpty()) return;
             String msg = targets.size() == 1
@@ -2753,6 +2704,9 @@ public class MainActivity extends AppCompatActivity {
                                 if (FileManagerHelper.deleteVideoFromDevice(this, vi)) okCount++;
                                 else failedTargets.add(vi);
                             }
+                            if (failedTargets.isEmpty() && !folderDirs.isEmpty()) {
+                                deleteEmptyDirs(folderDirs);
+                            }
                             final int finalOk = okCount;
                             mainHandler.post(() -> {
                                 if (isFinishing() || isDestroyed()) return;
@@ -2764,7 +2718,7 @@ public class MainActivity extends AppCompatActivity {
                                     loadVideos(false);
                                 }
                                 if (!failedTargets.isEmpty()) {
-                                    requestScopedMediaDelete(failedTargets);
+                                    requestScopedMediaDelete(failedTargets, folderDirs);
                                 }
                             });
                         });
@@ -2927,10 +2881,13 @@ public class MainActivity extends AppCompatActivity {
             VaultManager.LockOutcome next = pendingMainVaultQQueue.peekFirst();
             if (next != null && next.pendingDeleteIntent != null) {
                 try {
+                    NexaApp.suppressNextBackgroundLock();
                     vaultMoveDeleteLauncher.launch(new IntentSenderRequest.Builder(
                             next.pendingDeleteIntent.getIntentSender()).build());
                     return true;
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                    NexaApp.clearBackgroundLockSuppression();
+                }
             }
             VaultManager.LockOutcome bad = pendingMainVaultQQueue.pollFirst();
             if (bad != null && bad.vaultFileName != null) {
@@ -2953,9 +2910,11 @@ public class MainActivity extends AppCompatActivity {
             PendingIntent next = pendingDeleteQQueue.peekFirst();
             if (next != null) {
                 try {
+                    NexaApp.suppressNextBackgroundLock();
                     deleteMediaLauncher.launch(new IntentSenderRequest.Builder(next.getIntentSender()).build());
                     return;
                 } catch (Exception ignored) {
+                    NexaApp.clearBackgroundLockSuppression();
                     pendingDeleteQQueue.pollFirst();
                 }
             } else {
@@ -2963,26 +2922,52 @@ public class MainActivity extends AppCompatActivity {
             }
         }
         if (pendingDeleteQConfirmed > 0) {
+            finalizePostScopedDeleteCleanupAsync();
             clearSelections();
             markLibraryDirty();
             loadVideos(false);
             Toast.makeText(this, "Removed " + pendingDeleteQConfirmed + " file(s)", Toast.LENGTH_SHORT).show();
         } else {
+            pendingDeleteFolderDirs.clear();
+            pendingDeleteMediaItems.clear();
             Toast.makeText(this, "Delete cancelled", Toast.LENGTH_SHORT).show();
         }
         pendingDeleteQConfirmed = 0;
     }
 
-    private void requestScopedMediaDelete(ArrayList<VideoItem> failedItems) {
+    private void finalizePostScopedDeleteCleanupAsync() {
+        final ArrayList<File> dirsCopy = new ArrayList<>(pendingDeleteFolderDirs);
+        final ArrayList<VideoItem> itemsCopy = new ArrayList<>(pendingDeleteMediaItems);
+        pendingDeleteFolderDirs.clear();
+        pendingDeleteMediaItems.clear();
+        if (dirsCopy.isEmpty() && itemsCopy.isEmpty()) return;
+        scanExec.execute(() -> {
+            FileManagerHelper.deleteCompanionSubtitlesForItems(this, itemsCopy);
+            deleteEmptyDirs(dirsCopy);
+        });
+    }
+
+    private static void deleteEmptyDirs(ArrayList<File> dirs) {
+        MainFileOpsHelper.deleteEmptyDirs(dirs);
+    }
+
+    private void requestScopedMediaDelete(ArrayList<VideoItem> failedItems, ArrayList<File> emptyFolderCandidates) {
         if (failedItems == null || failedItems.isEmpty()) return;
+        pendingDeleteFolderDirs.clear();
+        if (emptyFolderCandidates != null) pendingDeleteFolderDirs.addAll(emptyFolderCandidates);
+        pendingDeleteMediaItems.clear();
+        pendingDeleteMediaItems.addAll(failedItems);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             ArrayList<Uri> uris = FileManagerHelper.resolveMediaStoreUris(this, failedItems);
             if (!uris.isEmpty()) {
                 try {
                     PendingIntent pi = MediaStore.createDeleteRequest(getContentResolver(), uris);
+                    NexaApp.suppressNextBackgroundLock();
                     deleteMediaLauncher.launch(new IntentSenderRequest.Builder(pi.getIntentSender()).build());
                     return;
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                    NexaApp.clearBackgroundLockSuppression();
+                }
             }
         } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
             scanExec.execute(() -> {
@@ -3008,17 +2993,22 @@ public class MainActivity extends AppCompatActivity {
                         pendingDeleteQConfirmed = okNow;
                         launchNextAndroid10MediaDelete();
                     } else if (okNow > 0) {
+                        finalizePostScopedDeleteCleanupAsync();
                         clearSelections();
                         markLibraryDirty();
                         loadVideos(false);
                         Toast.makeText(this, "Removed " + okNow + " file(s)", Toast.LENGTH_SHORT).show();
                     } else {
+                        pendingDeleteFolderDirs.clear();
+                        pendingDeleteMediaItems.clear();
                         Toast.makeText(this, "Cannot delete protected file", Toast.LENGTH_SHORT).show();
                     }
                 });
             });
             return;
         }
+        pendingDeleteFolderDirs.clear();
+        pendingDeleteMediaItems.clear();
         Toast.makeText(this, "Cannot delete protected file", Toast.LENGTH_SHORT).show();
     }
 
@@ -3133,80 +3123,19 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showSelectedFoldersProperties() {
-        ArrayList<FolderItem> folders = getSelectedFolders();
-        if (folders.isEmpty()) return;
-        int totalVideos = 0;
-        long totalBytes = 0L;
-        StringBuilder names = new StringBuilder();
-        for (int i = 0; i < folders.size(); i++) {
-            FolderItem f = folders.get(i);
-            totalVideos += f.videos.size();
-            totalBytes += folderSumSize(f);
-            if (i < 3) {
-                if (i > 0) names.append(", ");
-                names.append(f.name);
-            }
-        }
-        if (folders.size() > 3) names.append(" +").append(folders.size() - 3).append(" more");
-        UiHelper.showDialog(UiHelper.dialogBuilder(this)
-                .setTitle(folders.size() == 1 ? folders.get(0).name : "Folder Properties")
-                .setMessage("Folders: " + folders.size() + " (" + names + ")\n"
-                        + "Total Videos: " + totalVideos + "\n"
-                        + "Total Size: " + formatBytesHuman(totalBytes))
-                .setPositiveButton("OK", null));
+        MainFileOpsHelper.showSelectedFoldersProperties(this, getSelectedFolders());
     }
 
     private void showSelectedVideosProperties() {
-        ArrayList<VideoItem> targets = getSelectedTargetVideos();
-        if (targets.isEmpty()) return;
-        if (targets.size() == 1) {
-            VideoItem item = targets.get(0);
-            AlertDialog waitDlg = showWaitDialog("Properties", "Reading media info...");
-            scanExec.execute(() -> {
-                MediaProbeHelper.ProbeInfo probe = MediaProbeHelper.probeMedia(this, item.path);
-                String text = MediaProbeHelper.buildDiagnosticsText(
-                        item, probe, null,
-                        MediaProbeHelper.resolveAutoDecoderDecision(prefs.getDecoderMode(), probe, item.duration, prefs.hasActiveVideoFilters()),
-                        prefs.getDecoderMode(), prefs.getAudioOutputMode(), prefs.getDefaultSpeed());
-                mainHandler.post(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    if (waitDlg.isShowing()) waitDlg.dismiss();
-                    UiHelper.showDialog(UiHelper.dialogBuilder(this)
-                            .setTitle("Properties")
-                            .setMessage(text)
-                            .setPositiveButton("OK", null));
-                });
-            });
-            return;
-        }
-        long totalBytes = 0L;
-        long totalMs = 0L;
-        for (VideoItem vi : targets) {
-            totalBytes += vi.size;
-            totalMs += Math.max(0L, vi.duration);
-        }
-        UiHelper.showDialog(UiHelper.dialogBuilder(this)
-                .setTitle("Properties")
-                .setMessage("Selected Videos: " + targets.size() + "\n"
-                        + "Total Duration: " + formatDurationHuman(totalMs) + "\n"
-                        + "Total Size: " + formatBytesHuman(totalBytes))
-                .setPositiveButton("OK", null));
+        MainFileOpsHelper.showSelectedVideosProperties(this, prefs, scanExec, mainHandler, getSelectedTargetVideos());
     }
 
     private static String formatBytesHuman(long bytes) {
-        if (bytes <= 0) return "0 MB";
-        double mb = bytes / (1024.0 * 1024.0);
-        if (mb >= 1024.0) return String.format(Locale.US, "%.2f GB", mb / 1024.0);
-        return String.format(Locale.US, "%.1f MB", mb);
+        return MainFileOpsHelper.formatBytesHuman(bytes);
     }
 
     private static String formatDurationHuman(long ms) {
-        long s = ms / 1000L;
-        long hr = s / 3600L;
-        long m = (s % 3600L) / 60L;
-        long sc = s % 60L;
-        return hr > 0 ? String.format(Locale.US, "%d:%02d:%02d", hr, m, sc)
-                : String.format(Locale.US, "%02d:%02d", m, sc);
+        return MainFileOpsHelper.formatDurationHuman(ms);
     }
 
     private void showSortSheet() {
@@ -3251,6 +3180,31 @@ public class MainActivity extends AppCompatActivity {
     private long folderSumLen(FolderItem f) { long s = 0; for (VideoItem v : f.videos) s += v.duration; return s; }
     private long folderSumSize(FolderItem f) { long s = 0; for (VideoItem v : f.videos) s += v.size; return s; }
 
+    private void pruneSelectionsToVisible() {
+        if (navMode != 0) return;
+        if (isShowingFolderList()) {
+            selectedPaths.clear();
+            if (!selectedFolderNames.isEmpty()) {
+                HashSet<String> validFolders = new HashSet<>(filteredFolders.size());
+                for (FolderItem f : filteredFolders) {
+                    if (f == null) continue;
+                    validFolders.add(f.uniqueKey());
+                    if (f.name != null) validFolders.add(f.name);
+                }
+                selectedFolderNames.retainAll(validFolders);
+            }
+        } else {
+            selectedFolderNames.clear();
+            if (!selectedPaths.isEmpty()) {
+                HashSet<String> validPaths = new HashSet<>(filteredVideos.size());
+                for (VideoItem vi : filteredVideos) {
+                    if (vi != null && vi.path != null) validPaths.add(vi.path);
+                }
+                selectedPaths.retainAll(validPaths);
+            }
+        }
+    }
+
     private void filterList(String q) {
         currentSearchQuery = q == null ? "" : q;
         if (openFolder == null && category == 0 && !filterSpec.isActive() && navMode == 0) {
@@ -3267,6 +3221,8 @@ public class MainActivity extends AppCompatActivity {
         } else {
             applyCurrentFilterAndAttach();
         }
+        pruneSelectionsToVisible();
+        updateBatchBar();
     }
 
     private void playList(ArrayList<VideoItem> list, int pos, boolean bg) {

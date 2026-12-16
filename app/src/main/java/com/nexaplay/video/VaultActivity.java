@@ -79,6 +79,7 @@ public class VaultActivity extends AppCompatActivity {
     private boolean setupRecoveryPromptShown = false;
     private boolean pickerFallbackScanTriggered = false;
     private boolean unlocked = false, inPickerFolders = false;
+    private long unlockedSessionGen = -1L;
     private int activeRecyclerMode = -1; // 0 = vault files, 1 = picker folders, 2 = picker videos
     private FolderItem openPickerFolder = null;
     private String vaultSearchQuery = "";
@@ -342,6 +343,11 @@ public class VaultActivity extends AppCompatActivity {
                         .setMessage("Verify with biometrics to set a new PIN.")
                         .setPositiveButton("Use Biometric", (d, w) -> tryBiometric(true))
                         .setNegativeButton("Cancel", null));
+            } else {
+                UiHelper.showDialog(UiHelper.dialogBuilder(this)
+                        .setTitle("No Recovery Key Set")
+                        .setMessage("This Vault was created without a Recovery Key or biometric unlock. For your privacy, the PIN cannot be bypassed.\n\nIf you remember your PIN, set a Recovery Key under the Vault info button once unlocked.")
+                        .setPositiveButton("OK", null));
             }
         });
 
@@ -403,7 +409,7 @@ public class VaultActivity extends AppCompatActivity {
             pinMode = "unlock";
             tvPinPrompt.setText("Enter your PIN");
             btnBiometricPin.setVisibility(bioAllowed ? View.VISIBLE : View.GONE);
-            btnForgotPin.setVisibility((vault.hasRecoverySecret() || bioAllowed) ? View.VISIBLE : View.GONE);
+            btnForgotPin.setVisibility(View.VISIBLE);
             if (vault.getLockoutRemainingMs() > 0L) {
                 startLockoutCountdown();
             } else {
@@ -418,6 +424,84 @@ public class VaultActivity extends AppCompatActivity {
         }
         updateBoxes();
         pinHandler.postDelayed(cursorBlinkRunnable, 520L);
+        pinHandler.postDelayed(this::focusNativePinKeyboard, 180L);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (unlocked && unlockedSessionGen != NexaApp.getSessionGeneration()) {
+            relockVaultSession();
+        }
+    }
+
+    private void relockVaultSession() {
+        unlocked = false;
+        unlockedSessionGen = -1L;
+        inPickerFolders = false;
+        openPickerFolder = null;
+        verifyingPin = false;
+        allVaultVideos.clear();
+        visibleVaultVideos.clear();
+        pickerFolderVideos.clear();
+        pickedPaths.clear();
+        selectedVaultKeys.clear();
+        closeVaultSearch();
+        if (recycler != null) {
+            recycler.setAdapter(null);
+            activeRecyclerMode = -1;
+        }
+        if (vaultSelectionActionBar != null) vaultSelectionActionBar.setVisibility(View.GONE);
+        if (btnConfirmEncrypt != null) btnConfirmEncrypt.setVisibility(View.GONE);
+        if (fabAdd != null) fabAdd.setVisibility(View.GONE);
+        if (btnVaultSelectAll != null) btnVaultSelectAll.setVisibility(View.GONE);
+        if (btnVaultSearch != null) btnVaultSearch.setVisibility(View.GONE);
+        if (btnVaultInfo != null) btnVaultInfo.setVisibility(View.GONE);
+        if (tvVaultTitle != null) {
+            tvVaultTitle.setText("Private Vault");
+            tvVaultTitle.setVisibility(View.GONE);
+        }
+        if (vaultHeaderDivider != null) vaultHeaderDivider.setVisibility(View.GONE);
+        if (vaultContentArea != null) vaultContentArea.setVisibility(View.GONE);
+        if (pinArea != null) pinArea.setVisibility(View.VISIBLE);
+        if (btnVaultBack != null) {
+            btnVaultBack.setImageResource(R.drawable.ic_back);
+            btnVaultBack.setContentDescription(getString(R.string.cd_back));
+        }
+
+        boolean bioAllowed = isBiometricHardwareAvailable() && prefs.isVaultBiometricEnabled();
+        if (!vault.hasPin()) {
+            pinMode = "create";
+            tvPinPrompt.setText("Create 4-Digit PIN");
+            btnBiometricPin.setVisibility(View.GONE);
+            btnForgotPin.setVisibility(View.GONE);
+        } else {
+            pinMode = "unlock";
+            tvPinPrompt.setText("Enter your PIN");
+            btnBiometricPin.setVisibility(bioAllowed ? View.VISIBLE : View.GONE);
+            btnForgotPin.setVisibility(View.VISIBLE);
+        }
+        setHiddenPinValue("");
+        pinHandler.removeCallbacks(cursorBlinkRunnable);
+        pinHandler.postDelayed(cursorBlinkRunnable, 520L);
+        if (vault.hasPin()) {
+            if (vault.getLockoutRemainingMs() > 0L) {
+                startLockoutCountdown();
+            } else {
+                int fails = vault.getFailedPinAttempts();
+                if (tvPinStatus != null) {
+                    if (fails > 0) {
+                        int rem = vault.getRemainingPinAttempts();
+                        tvPinStatus.setVisibility(View.VISIBLE);
+                        tvPinStatus.setText(rem + (rem == 1 ? " attempt left" : " attempts left"));
+                    } else {
+                        tvPinStatus.setText("");
+                        tvPinStatus.setVisibility(View.GONE);
+                    }
+                }
+                if (bioAllowed) tryBiometric(false);
+            }
+        }
         pinHandler.postDelayed(this::focusNativePinKeyboard, 180L);
     }
 
@@ -1053,6 +1137,7 @@ public class VaultActivity extends AppCompatActivity {
 
     private void unlockSuccess() {
         unlocked = true;
+        unlockedSessionGen = NexaApp.getSessionGeneration();
         pinHandler.removeCallbacks(cursorBlinkRunnable);
         pinHandler.removeCallbacks(maskDigitRunnable);
         pinHandler.removeCallbacks(lockoutTickRunnable);
@@ -1570,9 +1655,11 @@ public class VaultActivity extends AppCompatActivity {
                             IntentSenderRequest req = new IntentSenderRequest.Builder(
                                     MediaStore.createDeleteRequest(getContentResolver(), uris).getIntentSender()
                             ).build();
+                            NexaApp.suppressNextBackgroundLock();
                             vaultDeleteRequestLauncher.launch(req);
                             launched = true;
                         } catch (Exception ignored) {
+                            NexaApp.clearBackgroundLockSuppression();
                             pendingScopedRollback.clear();
                             pendingImmediateSuccessCount = 0;
                         }
@@ -1608,10 +1695,13 @@ public class VaultActivity extends AppCompatActivity {
             VaultManager.LockOutcome next = pendingQQueue.peekFirst();
             if (next != null && next.pendingDeleteIntent != null) {
                 try {
+                    NexaApp.suppressNextBackgroundLock();
                     vaultDeleteRequestLauncher.launch(new IntentSenderRequest.Builder(
                             next.pendingDeleteIntent.getIntentSender()).build());
                     return true;
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                    NexaApp.clearBackgroundLockSuppression();
+                }
             }
             VaultManager.LockOutcome bad = pendingQQueue.pollFirst();
             if (bad != null && bad.vaultFileName != null) {
@@ -1630,31 +1720,7 @@ public class VaultActivity extends AppCompatActivity {
     }
 
     private AlertDialog showWaitDialog(String title, String message) {
-        boolean dark = prefs.isDarkMode();
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        int padH = UiHelper.dp(this, 22);
-        int padV = UiHelper.dp(this, 18);
-        row.setPadding(padH, padV, padH, padV);
-
-        ProgressBar pb = new ProgressBar(this);
-        pb.setIndeterminate(true);
-        LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(UiHelper.dp(this, 28), UiHelper.dp(this, 28));
-        pblp.setMarginEnd(UiHelper.dp(this, 16));
-        row.addView(pb, pblp);
-
-        TextView tv = new TextView(this);
-        tv.setText(message);
-        tv.setTextColor(NexaTheme.inkPrimary(dark));
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        tv.setTypeface(NexaTheme.inter(this, 400));
-        row.addView(tv);
-
-        return UiHelper.showDialog(UiHelper.dialogBuilder(this)
-                .setTitle(title)
-                .setView(row)
-                .setCancelable(false));
+        return UiHelper.showProgressDialog(this, prefs, title, message);
     }
 
     @Override public void onBackPressed() {

@@ -23,6 +23,7 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.DrawableRes;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.app.AppCompatDelegate;
 import androidx.biometric.BiometricManager;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -108,6 +109,8 @@ public class SettingsActivity extends AppCompatActivity {
                 .setMessage("Restore all Settings preferences to defaults? Favorites, playlists, history, and Private Vault will remain intact.")
                 .setPositiveButton("Reset", (d, w) -> {
                     prefs.resetAll();
+                    AppCompatDelegate.setDefaultNightMode(
+                            prefs.isDarkMode() ? AppCompatDelegate.MODE_NIGHT_YES : AppCompatDelegate.MODE_NIGHT_NO);
                     MainActivity.markLibraryDirty();
                     applyThemeSurface();
                     buildRows();
@@ -230,6 +233,8 @@ public class SettingsActivity extends AppCompatActivity {
         addH("Display & Interface");
         addS(R.drawable.ic_moon, "Dark Mode", "Switch between plain dark & light surfaces", prefs.isDarkMode(), v -> {
             prefs.setDarkMode(v);
+            AppCompatDelegate.setDefaultNightMode(
+                    v ? AppCompatDelegate.MODE_NIGHT_YES : AppCompatDelegate.MODE_NIGHT_NO);
             rebuildPreservingScroll();
         });
         addC(R.drawable.ic_customize, "Accent Color", PrefsManager.ACCENT_NAMES, prefs.getAccentIndex(), i -> {
@@ -328,7 +333,14 @@ public class SettingsActivity extends AppCompatActivity {
         addH("Library, Folders & Privacy");
         addC(R.drawable.ic_folder_outline, "Short clip threshold", new String[]{"Under 30s", "Under 60s (Default)", "Under 120s"}, idx(new int[]{30, 60, 120}, prefs.getShortClipMaxSec()), i -> prefs.raw().edit().putInt("short_clip_sec", new int[]{30, 60, 120}[i]).apply());
         addC(R.drawable.ic_folder_outline, "Long clip threshold", new String[]{"Over 10 min", "Over 20 min (Default)", "Over 45 min"}, idx(new int[]{10, 20, 45}, prefs.getLongClipMinMin()), i -> prefs.raw().edit().putInt("long_clip_min", new int[]{10, 20, 45}[i]).apply());
-        addA(R.drawable.ic_folder_add, "Add custom folder (SAF / SD Card)", "Pick any folder or external storage directory", "Add", () -> safFolderLauncher.launch(null));
+        addA(R.drawable.ic_folder_add, "Add custom folder (SAF / SD Card)", "Pick any folder or external storage directory", "Add", () -> {
+            try {
+                NexaApp.suppressNextBackgroundLock();
+                safFolderLauncher.launch(null);
+            } catch (Exception e) {
+                NexaApp.clearBackgroundLockSuppression();
+            }
+        });
         ArrayList<CustomFolderEntry> safFolders = prefs.getSafFolders();
         addA(R.drawable.ic_folder_outline, "Manage SAF folders", safFolders.isEmpty() ? "No custom SAF folders added" : "Tap to remove custom SAF folders", safFolders.size() + " added", () -> showManageSafDialog(safFolders));
         addS(R.drawable.ic_eye_outline, "Show hidden files", "Include dot-prefixed folders", prefs.isShowHidden(), v -> {

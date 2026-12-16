@@ -7,10 +7,10 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.os.IBinder;
 import androidx.annotation.Nullable;
-import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 
 public class NexaPlaybackService extends Service {
@@ -72,6 +72,8 @@ public class NexaPlaybackService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        holder.setHeadlessMode(this, holder.attachedCallbacks == null);
+
         if (ACTION_PLAY_PAUSE.equals(action)) {
             holder.handlePlayPauseFromService(this);
         } else if (ACTION_PREV.equals(action)) {
@@ -130,31 +132,50 @@ public class NexaPlaybackService extends Service {
         PendingIntent contentIntent = PendingIntent.getActivity(
                 this, 10, openPlayer, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        boolean playing = holder.isPlaybackRunning() || !holder.isPausedByUser;
-        String title = holder.activeTitle != null && !holder.activeTitle.isEmpty()
+        boolean playing = holder.isPlaybackRunning() || (!holder.isPausedByUser && !holder.isEnded);
+        String rawTitle = holder.activeTitle != null && !holder.activeTitle.isEmpty()
                 ? holder.activeTitle : getString(R.string.app_name);
+        String title = holder.activeIsVaultItem ? "Private Video" : rawTitle;
         String subtitle = playing ? "Playing in background" : "Paused";
-        if (holder.activeFolderName != null && !holder.activeFolderName.isEmpty()) {
+        if (holder.activeIsVaultItem) {
+            subtitle = subtitle + " \u2022 Private Vault";
+        } else if (holder.activeFolderName != null && !holder.activeFolderName.isEmpty()) {
             subtitle = subtitle + " \u2022 " + holder.activeFolderName;
         }
 
-        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_play)
+        Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? new Notification.Builder(this, CHANNEL_ID)
+                : new Notification.Builder(this).setPriority(Notification.PRIORITY_LOW);
+
+        builder.setSmallIcon(R.drawable.ic_play)
                 .setContentTitle(title)
                 .setContentText(subtitle)
                 .setContentIntent(contentIntent)
                 .setOngoing(playing)
                 .setOnlyAlertOnce(true)
-                .setSilent(true)
-                .setVisibility(holder.activeIsVaultItem ? NotificationCompat.VISIBILITY_SECRET : NotificationCompat.VISIBILITY_PUBLIC)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .addAction(R.drawable.ic_prev, "Previous", makeServiceAction(ACTION_PREV, 1))
-                .addAction(playing ? R.drawable.ic_pause : R.drawable.ic_play,
-                        playing ? "Pause" : "Play", makeServiceAction(ACTION_PLAY_PAUSE, 2))
-                .addAction(R.drawable.ic_next, "Next", makeServiceAction(ACTION_NEXT, 3))
-                .addAction(R.drawable.ic_close_x, "Close", makeServiceAction(ACTION_CLOSE, 4));
+                .setCategory(Notification.CATEGORY_TRANSPORT)
+                .setVisibility(holder.activeIsVaultItem ? Notification.VISIBILITY_SECRET : Notification.VISIBILITY_PUBLIC)
+                .addAction(makeNotificationAction(R.drawable.ic_prev, "Previous", ACTION_PREV, 1))
+                .addAction(makeNotificationAction(playing ? R.drawable.ic_pause : R.drawable.ic_play,
+                        playing ? "Pause" : "Play", ACTION_PLAY_PAUSE, 2))
+                .addAction(makeNotificationAction(R.drawable.ic_next, "Next", ACTION_NEXT, 3))
+                .addAction(makeNotificationAction(R.drawable.ic_close_x, "Close", ACTION_CLOSE, 4));
 
+        Notification.MediaStyle mediaStyle = new Notification.MediaStyle()
+                .setShowActionsInCompactView(0, 1, 2);
+        if (holder.mediaSession != null) {
+            mediaStyle.setMediaSession(holder.mediaSession.getSessionToken());
+        }
+        builder.setStyle(mediaStyle);
         return builder.build();
+    }
+
+    private Notification.Action makeNotificationAction(int iconRes, String title, String action, int reqCode) {
+        return new Notification.Action.Builder(
+                Icon.createWithResource(this, iconRes),
+                title,
+                makeServiceAction(action, reqCode)
+        ).build();
     }
 
     private PendingIntent makeServiceAction(String action, int reqCode) {

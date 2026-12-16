@@ -12,7 +12,11 @@ import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.ParcelFileDescriptor;
+import android.os.ProxyFileDescriptorCallback;
+import android.os.storage.StorageManager;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.security.keystore.KeyGenParameterSpec;
@@ -755,10 +759,67 @@ public class VaultManager {
         };
     }
 
+    @Nullable
+    public ParcelFileDescriptor openSeekableVaultFd(VideoItem item) {
+        if (item == null || item.vaultFileName == null) return null;
+        final VaultCipherDataSource.StreamReader reader = openStreamReader(item.vaultFileName);
+        if (reader == null) return null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            StorageManager sm = (StorageManager) context.getSystemService(Context.STORAGE_SERVICE);
+            if (sm != null) {
+                HandlerThread ht = new HandlerThread("zynk-vault-pfd");
+                ht.start();
+                try {
+                    return sm.openProxyFileDescriptor(
+                            ParcelFileDescriptor.MODE_READ_ONLY,
+                            new ProxyFileDescriptorCallback() {
+                                @Override
+                                public long onGetSize() {
+                                    return reader.length();
+                                }
+
+                                @Override
+                                public int onRead(long offset, int size, byte[] data) throws android.system.ErrnoException {
+                                    if (size <= 0) return 0;
+                                    long totalLen = reader.length();
+                                    if (offset < 0L || offset >= totalLen) return 0;
+                                    int remaining = (int) Math.min(size, totalLen - offset);
+                                    int totalRead = 0;
+                                    try {
+                                        while (totalRead < remaining) {
+                                            int n = reader.readAt(offset + totalRead, data, totalRead, remaining - totalRead);
+                                            if (n <= 0) break;
+                                            totalRead += n;
+                                        }
+                                        return totalRead;
+                                    } catch (Exception e) {
+                                        throw new android.system.ErrnoException("onRead", android.system.OsConstants.EIO, e);
+                                    }
+                                }
+
+                                @Override
+                                public void onRelease() {
+                                    try { reader.close(); } catch (Exception ignored) {}
+                                    ht.quitSafely();
+                                }
+                            },
+                            new Handler(ht.getLooper()));
+                } catch (Exception ignored) {
+                    ht.quitSafely();
+                }
+            }
+        }
+        return openStreamingPipeWithReader(reader);
+    }
+
     public android.os.ParcelFileDescriptor openStreamingPipe(VideoItem item) {
         if (item == null || item.vaultFileName == null) return null;
         final VaultCipherDataSource.StreamReader reader = openStreamReader(item.vaultFileName);
         if (reader == null) return null;
+        return openStreamingPipeWithReader(reader);
+    }
+
+    private android.os.ParcelFileDescriptor openStreamingPipeWithReader(final VaultCipherDataSource.StreamReader reader) {
         try {
             android.os.ParcelFileDescriptor[] pipe = android.os.ParcelFileDescriptor.createPipe();
             final android.os.ParcelFileDescriptor readSide = pipe[0];

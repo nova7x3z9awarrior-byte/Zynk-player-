@@ -14,6 +14,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 class ZynkMediaRepository private constructor(
     private val appContext: Context,
@@ -27,6 +28,9 @@ class ZynkMediaRepository private constructor(
     private val stateMap = ConcurrentHashMap<String, VideoPlaybackStateEntity>()
     private val historyList = CopyOnWriteArrayList<HistoryEntryEntity>()
     private val bookmarksMap = ConcurrentHashMap<String, ArrayList<BookmarkEntity>>()
+    private val bookmarkLocks = ConcurrentHashMap<String, Any>()
+    private val bookmarkSeqs = ConcurrentHashMap<String, AtomicLong>()
+    private val hydrationListeners = CopyOnWriteArrayList<Runnable>()
     private val hydrationLock = Any()
 
     @Volatile
@@ -68,11 +72,41 @@ class ZynkMediaRepository private constructor(
             val allBookmarks = db.bookmarkDao().getAllBlocking()
             bookmarksMap.clear()
             for (bm in allBookmarks) {
-                bookmarksMap.getOrPut(bm.videoPath) { ArrayList() }.add(bm)
+                val lock = bookmarkLock(bm.videoPath)
+                synchronized(lock) {
+                    bookmarksMap.getOrPut(bm.videoPath) { ArrayList() }.add(bm)
+                }
             }
             hydrated = true
+            notifyHydrationListeners()
         }
     }
+
+    fun addHydrationListener(listener: Runnable) {
+        if (hydrated) return
+        hydrationListeners.addIfAbsent(listener)
+        if (hydrated && hydrationListeners.remove(listener)) {
+            listener.run()
+        }
+    }
+
+    fun removeHydrationListener(listener: Runnable) {
+        hydrationListeners.remove(listener)
+    }
+
+    private fun notifyHydrationListeners() {
+        val snapshot = hydrationListeners.toTypedArray()
+        hydrationListeners.clear()
+        for (listener in snapshot) {
+            try {
+                listener.run()
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun bookmarkLock(path: String): Any = bookmarkLocks.getOrPut(path) { Any() }
+
+    private fun bookmarkSeq(path: String): AtomicLong = bookmarkSeqs.getOrPut(path) { AtomicLong(0L) }
 
     private fun ensureHydratedIfOffMainThread() {
         if (!hydrated && Looper.myLooper() != Looper.getMainLooper()) {
@@ -397,25 +431,28 @@ class ZynkMediaRepository private constructor(
     // --- Bookmarks ---
     fun getBookmarks(path: String): ArrayList<BookmarkItem> {
         ensureHydratedIfOffMainThread()
-        val cached = bookmarksMap[path]
-        val list = if (cached != null) {
-            cached
-        } else if (Looper.myLooper() != Looper.getMainLooper()) {
-            val dbRows = db.bookmarkDao().getByPathBlocking(path)
-            val copy = ArrayList(dbRows)
-            bookmarksMap[path] = copy
-            copy
-        } else {
-            // Warm asynchronously and return empty if called before DB load completes
+        val lock = bookmarkLock(path)
+        val snapshot: List<BookmarkEntity> = synchronized(lock) {
+            val cached = bookmarksMap[path]
+            if (cached != null) {
+                ArrayList(cached)
+            } else if (Looper.myLooper() != Looper.getMainLooper()) {
+                val dbRows = db.bookmarkDao().getByPathBlocking(path)
+                val copy = ArrayList(dbRows)
+                bookmarksMap[path] = copy
+                ArrayList(copy)
+            } else {
+                emptyList()
+            }
+        }
+        if (snapshot.isEmpty() && !hydrated && Looper.myLooper() == Looper.getMainLooper()) {
+            // Warm asynchronously; registered hydration listeners will refresh open UI once DB finishes
             ioExecutor.execute {
                 ensureHydratedBlocking()
-                val rows = db.bookmarkDao().getByPathBlocking(path)
-                bookmarksMap.putIfAbsent(path, ArrayList(rows))
             }
-            emptyList()
         }
-        val out = ArrayList<BookmarkItem>(list.size)
-        for (e in list) {
+        val out = ArrayList<BookmarkItem>(snapshot.size)
+        for (e in snapshot) {
             out.add(BookmarkItem(e.positionMs, e.label, e.createdAt))
         }
         return out
@@ -423,62 +460,112 @@ class ZynkMediaRepository private constructor(
 
     fun addBookmark(path: String, posMs: Long, label: String?) {
         val clean = if (label.isNullOrBlank()) "Bookmark" else label.trim()
-        val entity = BookmarkEntity(
-            videoPath = path,
-            positionMs = posMs.coerceAtLeast(0L),
-            label = clean,
-            createdAt = System.currentTimeMillis()
-        )
-        val list = bookmarksMap.getOrPut(path) { ArrayList() }
-        synchronized(list) { list.add(entity) }
+        val lock = bookmarkLock(path)
+        val seq = bookmarkSeq(path)
+        val mySeq = seq.incrementAndGet()
+        val entity: BookmarkEntity
+        synchronized(lock) {
+            val list = bookmarksMap.getOrPut(path) { ArrayList() }
+            val lastCreated = list.maxOfOrNull { it.createdAt } ?: 0L
+            val createdAt = maxOf(System.currentTimeMillis(), lastCreated + 1L)
+            entity = BookmarkEntity(
+                videoPath = path,
+                positionMs = posMs.coerceAtLeast(0L),
+                label = clean,
+                createdAt = createdAt
+            )
+            list.add(entity)
+        }
         ioExecutor.execute {
             ensureHydratedBlocking()
-            val id = db.bookmarkDao().insertBlocking(entity)
-            val updated = db.bookmarkDao().getByPathBlocking(path)
-            bookmarksMap[path] = ArrayList(updated)
-            if (id < 0L) return@execute
+            db.bookmarkDao().insertBlocking(entity)
+            if (seq.get() == mySeq) {
+                val updated = db.bookmarkDao().getByPathBlocking(path)
+                synchronized(lock) {
+                    if (seq.get() == mySeq) {
+                        bookmarksMap[path] = ArrayList(updated)
+                    }
+                }
+            }
         }
     }
 
     fun updateBookmarkLabel(path: String, idx: Int, label: String?) {
         val clean = if (label.isNullOrBlank()) "Bookmark" else label.trim()
-        val list = bookmarksMap[path]
-        val targetId = if (list != null) {
-            synchronized(list) {
-                if (idx in list.indices) {
-                    val cur = list[idx]
-                    list[idx] = cur.copy(label = clean)
-                    cur.id
-                } else -1L
-            }
-        } else -1L
+        val lock = bookmarkLock(path)
+        val seq = bookmarkSeq(path)
+        val mySeq = seq.incrementAndGet()
+        val targetEntity: BookmarkEntity? = synchronized(lock) {
+            val list = bookmarksMap[path]
+            if (list != null && idx in list.indices) {
+                val cur = list[idx]
+                list[idx] = cur.copy(label = clean)
+                cur
+            } else null
+        }
         ioExecutor.execute {
             ensureHydratedBlocking()
             val dbRows = db.bookmarkDao().getByPathBlocking(path)
-            val rowId = if (targetId > 0L) targetId else dbRows.getOrNull(idx)?.id ?: -1L
+            val rowId = resolveBookmarkRowId(dbRows, targetEntity, idx)
             if (rowId > 0L) {
                 db.bookmarkDao().updateLabelBlocking(rowId, clean)
             }
-            bookmarksMap[path] = ArrayList(db.bookmarkDao().getByPathBlocking(path))
+            if (seq.get() == mySeq) {
+                val updated = db.bookmarkDao().getByPathBlocking(path)
+                synchronized(lock) {
+                    if (seq.get() == mySeq) {
+                        bookmarksMap[path] = ArrayList(updated)
+                    }
+                }
+            }
         }
     }
 
     fun removeBookmark(path: String, idx: Int) {
-        val list = bookmarksMap[path]
-        val targetId = if (list != null) {
-            synchronized(list) {
-                if (idx in list.indices) list.removeAt(idx).id else -1L
-            }
-        } else -1L
+        val lock = bookmarkLock(path)
+        val seq = bookmarkSeq(path)
+        val mySeq = seq.incrementAndGet()
+        val targetEntity: BookmarkEntity? = synchronized(lock) {
+            val list = bookmarksMap[path]
+            if (list != null && idx in list.indices) list.removeAt(idx) else null
+        }
         ioExecutor.execute {
             ensureHydratedBlocking()
             val dbRows = db.bookmarkDao().getByPathBlocking(path)
-            val rowId = if (targetId > 0L) targetId else dbRows.getOrNull(idx)?.id ?: -1L
+            val rowId = resolveBookmarkRowId(dbRows, targetEntity, idx)
             if (rowId > 0L) {
                 db.bookmarkDao().deleteByIdBlocking(rowId)
             }
-            bookmarksMap[path] = ArrayList(db.bookmarkDao().getByPathBlocking(path))
+            if (seq.get() == mySeq) {
+                val updated = db.bookmarkDao().getByPathBlocking(path)
+                synchronized(lock) {
+                    if (seq.get() == mySeq) {
+                        bookmarksMap[path] = ArrayList(updated)
+                    }
+                }
+            }
         }
+    }
+
+    private fun resolveBookmarkRowId(
+        dbRows: List<BookmarkEntity>,
+        target: BookmarkEntity?,
+        fallbackIdx: Int
+    ): Long {
+        if (target != null) {
+            if (target.id > 0L) return target.id
+            val exact = dbRows.firstOrNull {
+                it.createdAt == target.createdAt &&
+                    it.positionMs == target.positionMs &&
+                    it.label == target.label
+            }
+            if (exact != null && exact.id > 0L) return exact.id
+            val byTimestampAndPos = dbRows.firstOrNull {
+                it.createdAt == target.createdAt && it.positionMs == target.positionMs
+            }
+            if (byTimestampAndPos != null && byTimestampAndPos.id > 0L) return byTimestampAndPos.id
+        }
+        return dbRows.getOrNull(fallbackIdx)?.id ?: -1L
     }
 
     fun migrateVideoPath(oldPath: String, newPath: String) {

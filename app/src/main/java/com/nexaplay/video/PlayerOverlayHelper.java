@@ -338,6 +338,30 @@ final class PlayerOverlayHelper {
                 }
         ));
 
+        TextView speedVal = makeStepperValueView(act, host.getSubSpeedPercent() + "%");
+        View speedRow = makeWhiteCircleStepperRow(
+                act,
+                "Subtitle Speed",
+                speedVal,
+                v -> {
+                    int next = Math.max(50, host.getSubSpeedPercent() - 1);
+                    host.setSubSpeedPercent(next);
+                    speedVal.setText(host.getSubSpeedPercent() + "%");
+                },
+                v -> {
+                    int next = Math.min(200, host.getSubSpeedPercent() + 1);
+                    host.setSubSpeedPercent(next);
+                    speedVal.setText(host.getSubSpeedPercent() + "%");
+                },
+                v -> {
+                    host.setSubSpeedPercent(100);
+                    speedVal.setText("100%");
+                    host.showHud("Subtitle Speed Reset");
+                }
+        );
+        speedRow.setPadding(0, UiHelper.dp(act, 6), 0, 0);
+        root.addView(speedRow);
+
         root.addView(makeSubtleDivider(act));
 
         LinearLayout linksRow = new LinearLayout(act);
@@ -675,7 +699,7 @@ final class PlayerOverlayHelper {
             bs.dismiss();
             host.onOpenSubtitleAppearance();
         });
-        addToolCell(act, grid, R.drawable.ic_sleep, "Sleep\nTimer", host.isSleepAtEnd() || host.isSleepAtQueueEnd(), accent, accentSoft, v -> {
+        addToolCell(act, grid, R.drawable.ic_sleep, "Sleep\nTimer", host.getSleepTimerRemainingMs() > 0L || host.isSleepAtEnd() || host.isSleepAtQueueEnd(), accent, accentSoft, v -> {
             bs.dismiss();
             PlayerDialogsHelper.showSleepTimerSheet(act, host);
         });

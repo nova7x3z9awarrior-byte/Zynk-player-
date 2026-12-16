@@ -41,6 +41,7 @@ public class SubtitleOverlayView extends AppCompatTextView {
     private boolean isDragging = false;
     private boolean isPinching = false;
     private boolean isPositionAnimating = false;
+    private boolean interactionLocked = false;
     private float downRawX = 0f, downRawY = 0f;
     private float startTransX = 0f, startTransY = 0f;
     private float lastScaledSizeSp = 20f;
@@ -133,6 +134,21 @@ public class SubtitleOverlayView extends AppCompatTextView {
         this.prefs = prefsManager;
         this.listener = l;
         applyAppearance();
+    }
+
+    public void setInteractionLocked(boolean locked) {
+        this.interactionLocked = locked;
+        if (locked) {
+            touchHandler.removeCallbacks(longPressRun);
+            if (isDragging) {
+                isDragging = false;
+                animate().scaleX(1f).scaleY(1f).setDuration(85).start();
+            }
+            isPinching = false;
+            if (getParent() != null) {
+                getParent().requestDisallowInterceptTouchEvent(false);
+            }
+        }
     }
 
     public void setDisplayScaleContext(boolean pipMode, int stageW, int stageH) {
@@ -345,7 +361,7 @@ public class SubtitleOverlayView extends AppCompatTextView {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (getVisibility() != VISIBLE || inPipMode) return false;
+        if (interactionLocked || getVisibility() != VISIBLE || inPipMode) return false;
         scaleDetector.onTouchEvent(event);
         if (isPinching || event.getPointerCount() >= 2) {
             touchHandler.removeCallbacks(longPressRun);
