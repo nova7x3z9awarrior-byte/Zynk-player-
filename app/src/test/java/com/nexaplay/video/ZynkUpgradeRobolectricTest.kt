@@ -1280,6 +1280,133 @@ class ZynkUpgradeRobolectricTest {
         controller.destroy()
     }
 
+    @Test
+    fun auditFixesAndHomeViewPersistence_workEndToEnd() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = PrefsManager(ctx)
+
+        // 1. VaultManager clock-tamper-resistant lockout uses elapsedRealtime
+        val kg = javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }
+        val vaultMgr = VaultManager.createForTests(ctx, kg.generateKey())
+        vaultMgr.setPin("2468")
+        var lastResult: VaultManager.PinCheckResult? = null
+        repeat(VaultManager.MAX_PIN_ATTEMPTS) {
+            lastResult = vaultMgr.checkPinWithLockout("0000")
+        }
+        assertTrue(lastResult!!.lockedOut)
+        val vp = ctx.getSharedPreferences("nexa_vault_prefs", Context.MODE_PRIVATE)
+        // Simulate attacker rolling wall clock forward by 1 day
+        vp.edit().putLong("pin_lock_until_ms", 1L).commit()
+        assertTrue(vaultMgr.lockoutRemainingMs > 0L)
+        assertTrue(vaultMgr.checkPinWithLockout("2468").lockedOut)
+        // Clear lockout after test
+        vaultMgr.resetPinLockout()
+        assertEquals(0L, vaultMgr.lockoutRemainingMs)
+
+        // 2. VaultManager migrates legacy plaintext fast_ctr_key -> AES-GCM wrapped key and deletes plaintext
+        val legacyRaw = ByteArray(32) { (it + 7).toByte() }
+        val legacyB64 = android.util.Base64.encodeToString(legacyRaw, android.util.Base64.NO_WRAP)
+        vp.edit()
+            .putString("fast_ctr_key", legacyB64)
+            .remove("fast_ctr_key_enc")
+            .remove("fast_ctr_key_iv")
+            .commit()
+        val migratedKey = vaultMgr.getFastMasterKeyForTests()
+        assertArrayEquals(legacyRaw, migratedKey.encoded)
+        assertFalse(vp.contains("fast_ctr_key"))
+        assertTrue(vp.contains("fast_ctr_key_enc"))
+        assertTrue(vp.contains("fast_ctr_key_iv"))
+        // Subsequent unwrap returns exact same key bytes
+        assertArrayEquals(legacyRaw, vaultMgr.getFastMasterKeyForTests().encoded)
+
+        // 3. PlayerActivity.isSafeExternalFilePath blocks private app filesDir / dataDir & traversal
+        val vaultSecret = File(ctx.filesDir, "vault/v_1.nexa").absolutePath
+        assertFalse(PlayerActivity.isSafeExternalFilePath(ctx, vaultSecret))
+        assertFalse(PlayerActivity.isSafeExternalFilePath(ctx, ctx.filesDir.absolutePath + "/secret.mp4"))
+        assertFalse(PlayerActivity.isSafeExternalFilePath(ctx, ctx.filesDir.parentFile!!.absolutePath + "/shared_prefs/nexa_vault_prefs.xml"))
+        assertFalse(PlayerActivity.isSafeExternalFilePath(ctx, "/storage/emulated/0/Movies/../../../../../../" + ctx.filesDir.absolutePath.trimStart('/')))
+        assertTrue(PlayerActivity.isSafeExternalFilePath(ctx, "/storage/emulated/0/Movies/demo.mp4"))
+
+        // 4. PrefsManager clearLastCrash, clearWatchHistory, and Home view mode persistence
+        prefs.raw().edit().putString("last_crash", "boom-test").commit()
+        assertTrue(prefs.lastCrash.contains("boom-test"))
+        prefs.recordPlaybackError("ERR_TEST sample")
+        val settingsAct = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
+        assertTrue(settingsAct.buildDiagnosticLogText().contains("v" + BuildConfig.VERSION_NAME))
+        settingsAct.clearAllDiagnosticLogs()
+        assertEquals("No crashes recorded", prefs.lastCrash)
+        assertEquals("No playback errors recorded", prefs.playbackErrorLog)
+
+        // Thumbnail cache clearing
+        val bmp = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+        ThumbnailCache.putToDiskSync(ctx, "audit_test_key", bmp)
+        assertTrue(ThumbnailCache.getDiskCacheSizeBytes(ctx) > 0L)
+        ThumbnailCache.clearDiskCache(ctx)
+        assertEquals(0L, ThumbnailCache.getDiskCacheSizeBytes(ctx))
+
+        // Settings dialogs inflate & display cleanly
+        settingsAct.showPrivacyAndLicensesDialog()
+        settingsAct.showDiagnosticLogDialog()
+        settingsAct.confirmClearThumbnailCache()
+        settingsAct.confirmClearWatchHistory()
+
+        // Home view mode persistence: 0 = Folders, 1 = All Videos
+        prefs.setHomeViewMode(1)
+        assertEquals(1, prefs.homeViewMode)
+        val mainCtrl = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val mainAct = mainCtrl.get()
+        val dropTv = mainAct.findViewById<android.widget.TextView>(R.id.tvAllFoldersDrop)
+        assertEquals("All Videos", dropTv.text.toString())
+        mainCtrl.destroy()
+
+        prefs.setHomeViewMode(0)
+        val mainCtrl2 = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val dropTv2 = mainCtrl2.get().findViewById<android.widget.TextView>(R.id.tvAllFoldersDrop)
+        assertEquals("Folders", dropTv2.text.toString())
+        mainCtrl2.destroy()
+
+        // 5. XML security hardening & dead layout removal checks
+        val filePathsXml = listOf(
+            File("src/main/res/xml/file_paths.xml"),
+            File("app/src/main/res/xml/file_paths.xml")
+        ).first { it.exists() }.readText()
+        assertFalse(filePathsXml.contains("<files-path"))
+
+        val backupXml = listOf(
+            File("src/main/res/xml/backup_rules.xml"),
+            File("app/src/main/res/xml/backup_rules.xml")
+        ).first { it.exists() }.readText()
+        assertTrue(backupXml.contains("nexa_vault_prefs.xml"))
+        assertTrue(backupXml.contains("vault/"))
+
+        val dataExtractXml = listOf(
+            File("src/main/res/xml/data_extraction_rules.xml"),
+            File("app/src/main/res/xml/data_extraction_rules.xml")
+        ).first { it.exists() }.readText()
+        assertTrue(dataExtractXml.contains("nexa_vault_prefs.xml"))
+        assertTrue(dataExtractXml.contains("vault/"))
+
+        val deadLayouts = listOf("dialog_tracks.xml", "sheet_playback_tools.xml", "sheet_queue.xml", "sheet_speed.xml")
+        for (layout in deadLayouts) {
+            assertFalse(File("src/main/res/layout/$layout").exists())
+            assertFalse(File("app/src/main/res/layout/$layout").exists())
+        }
+
+        val settingsSrc = listOf(
+            File("src/main/java/com/nexaplay/video/SettingsActivity.java"),
+            File("app/src/main/java/com/nexaplay/video/SettingsActivity.java")
+        ).first { it.exists() }.readText()
+        assertFalse(settingsSrc.contains("\"Zynk Player v3.0"))
+        assertTrue(settingsSrc.contains("BuildConfig.VERSION_NAME"))
+        assertTrue(settingsSrc.contains("confirmBiometricBeforeDisable"))
+
+        val proguardTxt = listOf(
+            File("proguard-rules.pro"),
+            File("app/proguard-rules.pro")
+        ).first { it.exists() }.readText()
+        assertFalse(proguardTxt.contains("-keep class com.nexaplay.video.** { *; }"))
+    }
+
     private fun collectTexts(root: android.view.View?): List<String> {
         val out = mutableListOf<String>()
         if (root == null) return out

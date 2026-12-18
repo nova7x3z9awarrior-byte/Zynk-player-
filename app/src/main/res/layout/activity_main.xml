@@ -748,6 +748,22 @@
                     android:textSize="14sp"
                     android:textStyle="bold" />
             </LinearLayout>
+
+            <TextView
+                android:id="@+id/btnPermissionLimitedAccess"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="@font/inter"
+                android:gravity="center"
+                android:minHeight="48dp"
+                android:paddingHorizontal="16dp"
+                android:text="@string/browse_limited_video_access"
+                android:textColor="@color/nexa_text_secondary"
+                android:textSize="13sp" />
         </LinearLayout>
     </androidx.coordinatorlayout.widget.CoordinatorLayout>
 

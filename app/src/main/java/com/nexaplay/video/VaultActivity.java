@@ -259,7 +259,17 @@ public class VaultActivity extends AppCompatActivity {
 
         applyVaultTheme();
 
-        btnVaultBack.setOnClickListener(v -> onBackPressed());
+        getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (!handleVaultBack()) {
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                    setEnabled(true);
+                }
+            }
+        });
+        btnVaultBack.setOnClickListener(v -> getOnBackPressedDispatcher().onBackPressed());
         if (btnVaultSelectAll != null) {
             btnVaultSelectAll.setOnClickListener(v -> {
                 if (inPickerFolders && openPickerFolder != null) {
@@ -1723,16 +1733,18 @@ public class VaultActivity extends AppCompatActivity {
         return UiHelper.showProgressDialog(this, prefs, title, message);
     }
 
-    @Override public void onBackPressed() {
+    private boolean handleVaultBack() {
         if (unlocked && inPickerFolders) {
             if (openPickerFolder != null) { openPickerFolder = null; pickedPaths.clear(); renderVaultView(); }
             else { inPickerFolders = false; renderVaultView(); }
+            return true;
         } else if (unlocked && !selectedVaultKeys.isEmpty()) {
             clearVaultSelection();
+            return true;
         } else if (unlocked && vaultSearchDrawerContainer != null && vaultSearchDrawerContainer.getVisibility() == View.VISIBLE) {
             closeVaultSearch();
-        } else {
-            super.onBackPressed();
+            return true;
         }
+        return false;
     }
 }

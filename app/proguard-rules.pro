@@ -2,6 +2,11 @@
 -keep class org.videolan.libvlc.** { *; }
 -keep class org.videolan.medialibrary.** { *; }
 -keep class androidx.biometric.** { *; }
--keep class com.nexaplay.video.** { *; }
+-keep class com.nexaplay.video.VideoItem { *; }
+-keep class com.nexaplay.video.FolderItem { *; }
+-keep class com.nexaplay.video.BookmarkItem { *; }
+-keep class com.nexaplay.video.CustomFolderEntry { *; }
+-keep class com.nexaplay.video.data.ZynkDatabase_Impl { *; }
+-keep class * extends androidx.room.RoomDatabase
 -keepclasseswithmembernames class * { native <methods>; }
 -dontwarn org.videolan.**

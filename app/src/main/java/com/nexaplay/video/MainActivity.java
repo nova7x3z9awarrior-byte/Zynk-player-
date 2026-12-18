@@ -92,7 +92,7 @@ public class MainActivity extends AppCompatActivity {
     private LinearLayout fabResumePill, emptyContainer, pullRefreshHeader, searchDrawerContainer, searchPillBox, activeFilterBar;
     private LinearLayout permissionEmptyContainer, btnPermissionWhy;
     private ImageView ivPermissionFolder, ivPermissionWhyIcon;
-    private TextView tvPermissionDesc, btnPermissionAllowAccess, tvPermissionWhy;
+    private TextView tvPermissionDesc, btnPermissionAllowAccess, tvPermissionWhy, btnPermissionLimitedAccess;
     private boolean allFilesDialogShowing = false;
     private boolean allFilesPromptDismissed = false;
     private AlertDialog allFilesDialog = null;
@@ -141,13 +141,16 @@ public class MainActivity extends AppCompatActivity {
     public static void lockAppSession() {
         appSessionUnlocked = false;
     }
+
+    public static boolean isAppSessionUnlocked() {
+        return appSessionUnlocked;
+    }
     private static volatile boolean startupPreloadStarted = false;
     private static final ExecutorService preloadExec = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "nexa-cache-preload");
         t.setDaemon(true);
         return t;
     });
-    private static final java.util.concurrent.CountDownLatch startupCacheLatch = new java.util.concurrent.CountDownLatch(1);
     private boolean pendingInitialCacheLoad = false;
     private static volatile long cacheRevision = 0L;
     private long localCacheRevision = 0L;
@@ -301,7 +304,6 @@ public class MainActivity extends AppCompatActivity {
         startupPreloadStarted = true;
         final Context appCtx = ctx.getApplicationContext();
         preloadExec.execute(() -> {
-            try {
                 MediaLibraryScanner.ScanResult cached = MediaLibraryScanner.loadCacheFromDisk(appCtx);
                 if (cached != null && !cached.allMedia.isEmpty()) {
                     synchronized (cachedFolders) {
@@ -315,9 +317,6 @@ public class MainActivity extends AppCompatActivity {
                         }
                     }
                 }
-            } finally {
-                startupCacheLatch.countDown();
-            }
         });
     }
 
@@ -354,8 +353,12 @@ public class MainActivity extends AppCompatActivity {
         btnPermissionWhy = findViewById(R.id.btnPermissionWhy);
         ivPermissionWhyIcon = findViewById(R.id.ivPermissionWhyIcon);
         tvPermissionWhy = findViewById(R.id.tvPermissionWhy);
+        btnPermissionLimitedAccess = findViewById(R.id.btnPermissionLimitedAccess);
         if (btnPermissionAllowAccess != null) {
             btnPermissionAllowAccess.setOnClickListener(v -> launchAllFilesAccessSettings());
+        }
+        if (btnPermissionLimitedAccess != null) {
+            btnPermissionLimitedAccess.setOnClickListener(v -> requestLimitedMediaPermission());
         }
         if (btnPermissionWhy != null) {
             btnPermissionWhy.setOnClickListener(v -> UiHelper.showWhyAllFilesDialog(this, prefs));
@@ -537,7 +540,7 @@ public class MainActivity extends AppCompatActivity {
             selectedPaths.clear();
             if ((searchDrawerContainer != null && searchDrawerContainer.getVisibility() == View.VISIBLE) || searchHasText) closeSearch();
             openFolder = null;
-            category = 0;
+            category = prefs.getHomeViewMode();
             renderLocal();
         });
         if (btnSortView != null) btnSortView.setOnClickListener(v -> showSortSheet());
@@ -547,7 +550,7 @@ public class MainActivity extends AppCompatActivity {
             btnClearQuickFilter.setOnClickListener(v -> {
                 selectedFolderNames.clear();
                 selectedPaths.clear();
-                category = 0;
+                category = prefs.getHomeViewMode();
                 activePlaylist = null;
                 renderLocal();
             });
@@ -614,12 +617,12 @@ public class MainActivity extends AppCompatActivity {
             if (navMode != 0) {
                 navMode = 0;
                 renderLocal();
-            } else if (category > 0 || openFolder != null || (searchDrawerContainer != null && searchDrawerContainer.getVisibility() == View.VISIBLE) || searchHasText) {
+            } else if (category != prefs.getHomeViewMode() || openFolder != null || (searchDrawerContainer != null && searchDrawerContainer.getVisibility() == View.VISIBLE) || searchHasText) {
                 selectedFolderNames.clear();
                 selectedPaths.clear();
                 closeSearch();
                 openFolder = null;
-                category = 0;
+                category = prefs.getHomeViewMode();
                 renderLocal();
             }
         });
@@ -632,8 +635,15 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
+        getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                handleMainBack();
+            }
+        });
+
         if (savedInstanceState != null) {
-            category = savedInstanceState.getInt("saved_category", 0);
+            category = savedInstanceState.getInt("saved_category", prefs.getHomeViewMode());
             navMode = savedInstanceState.getInt("saved_nav_mode", 0);
             activePlaylist = savedInstanceState.getString("saved_active_playlist", null);
             pendingRestoreFolderName = savedInstanceState.getString("saved_open_folder", null);
@@ -650,6 +660,11 @@ public class MainActivity extends AppCompatActivity {
                     headerExpandedStates.put(k, hdrBundle.getBoolean(k, true));
                 }
             }
+        } else {
+            category = prefs.getHomeViewMode();
+        }
+        if (tvAllFoldersDrop != null) {
+            tvAllFoldersDrop.setText(dropdownLabelForCategory());
         }
 
         if (prefs.isAppLockEnabled() && !appSessionUnlocked) {
@@ -661,12 +676,6 @@ public class MainActivity extends AppCompatActivity {
         if (!libraryLoaded) {
             preloadLibraryCacheAsync(this);
             MediaLibraryScanner.ScanResult memCached = MediaLibraryScanner.loadCacheFromMemory(this);
-            if (memCached == null) {
-                try {
-                    startupCacheLatch.await(80L, java.util.concurrent.TimeUnit.MILLISECONDS);
-                } catch (InterruptedException ignored) {}
-                memCached = MediaLibraryScanner.loadCacheFromMemory(this);
-            }
             if (memCached != null && !memCached.allMedia.isEmpty()) {
                 synchronized (cachedFolders) {
                     cachedVideos.clear();
@@ -716,7 +725,7 @@ public class MainActivity extends AppCompatActivity {
         selectedPaths.clear();
         closeSearch();
         openFolder = null;
-        category = (category == targetCat) ? 0 : targetCat;
+        category = (category == targetCat) ? prefs.getHomeViewMode() : targetCat;
         renderLocal();
     }
 
@@ -1094,6 +1103,10 @@ public class MainActivity extends AppCompatActivity {
             tvPermissionWhy.setTextColor(accent);
             tvPermissionWhy.setTypeface(NexaTheme.inter(this, 700));
         }
+        if (btnPermissionLimitedAccess != null) {
+            btnPermissionLimitedAccess.setTextColor(inkSecondary);
+            btnPermissionLimitedAccess.setTypeface(NexaTheme.inter(this, 500));
+        }
 
         if (tvAllFoldersDrop != null) {
             tvAllFoldersDrop.setTextColor(inkPrimary);
@@ -1248,6 +1261,7 @@ public class MainActivity extends AppCompatActivity {
             selectedFolderNames.clear();
             selectedPaths.clear();
             category = 0;
+            prefs.setHomeViewMode(0);
             openFolder = null;
             renderLocal();
         });
@@ -1255,6 +1269,7 @@ public class MainActivity extends AppCompatActivity {
             selectedFolderNames.clear();
             selectedPaths.clear();
             category = 1;
+            prefs.setHomeViewMode(1);
             openFolder = null;
             renderLocal();
         });
@@ -1678,15 +1693,36 @@ public class MainActivity extends AppCompatActivity {
         return changed;
     }
 
+    private boolean hasMediaVideoPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED;
+        }
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+    }
+
     private boolean hasPerm() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {
-                return Environment.isExternalStorageManager();
-            } catch (Exception ignored) {
-                return false;
-            }
+                if (Environment.isExternalStorageManager()) return true;
+            } catch (Exception ignored) {}
+            return hasMediaVideoPermission();
         }
-        return ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+        return hasMediaVideoPermission();
+    }
+
+    private void requestLimitedMediaPermission() {
+        if (isFinishing() || isDestroyed()) return;
+        NexaApp.suppressNextBackgroundLock();
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.READ_MEDIA_VIDEO}, 102);
+            } else {
+                ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, 102);
+            }
+        } catch (Exception e) {
+            NexaApp.clearBackgroundLockSuppression();
+            Toast.makeText(this, "Cannot request media permission", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void dismissAllFilesDialog() {
@@ -3512,7 +3548,8 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    @Override public void onBackPressed() {
+    private void handleMainBack() {
+        int homeCat = prefs != null ? prefs.getHomeViewMode() : 0;
         if (destinationPickerOverlay != null && destinationPickerOverlay.getVisibility() == View.VISIBLE) {
             hideExitToastPillImmediate();
             handlePickerBack();
@@ -3526,7 +3563,7 @@ public class MainActivity extends AppCompatActivity {
             hideExitToastPillImmediate();
             navMode = 0;
             renderLocal();
-        } else if (openFolder != null || category > 0 || filterSpec.isActive()) {
+        } else if (openFolder != null || category != homeCat || filterSpec.isActive()) {
             hideExitToastPillImmediate();
             if (openFolder != null) {
                 String folderKey = "F:" + openFolder.uniqueKey();
@@ -3536,7 +3573,7 @@ public class MainActivity extends AppCompatActivity {
                 saveCurrentScrollState();
             }
             openFolder = null;
-            category = 0;
+            category = homeCat;
             filterSpec.reset();
             renderLocal();
         } else {

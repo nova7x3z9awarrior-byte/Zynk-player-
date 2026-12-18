@@ -1,16 +1,22 @@
 package com.nexaplay.video;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.DocumentsContract;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.text.format.Formatter;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -21,10 +27,14 @@ import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.DrawableRes;
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.biometric.BiometricManager;
+import androidx.biometric.BiometricPrompt;
+import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -351,38 +361,284 @@ public class SettingsActivity extends AppCompatActivity {
             MainActivity.markLibraryDirty();
             Toast.makeText(this, "Hidden folders restored", Toast.LENGTH_SHORT).show();
         });
-        addS(R.drawable.ic_vault, "Biometric App Lock", "Require device biometric unlock when opening Zynk Player", prefs.isAppLockEnabled(), v -> {
-            if (v && BiometricManager.from(this).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) != BiometricManager.BIOMETRIC_SUCCESS) {
-                Toast.makeText(this, "No biometric lock enrolled on this device", Toast.LENGTH_SHORT).show();
-                prefs.setAppLockEnabled(false);
-                rebuildPreservingScroll();
-            } else {
-                prefs.setAppLockEnabled(v);
-            }
-        });
-        addS(R.drawable.ic_fingerprint, "Vault biometric unlock", "Auto-prompt fingerprint when opening Private Vault", prefs.isVaultBiometricEnabled(), v -> {
-            if (v && BiometricManager.from(this).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) != BiometricManager.BIOMETRIC_SUCCESS) {
-                Toast.makeText(this, "No biometric lock enrolled on this device", Toast.LENGTH_SHORT).show();
-                prefs.setVaultBiometricEnabled(false);
-                rebuildPreservingScroll();
-            } else {
-                prefs.setVaultBiometricEnabled(v);
-            }
-        });
-        addI(R.drawable.ic_info, "Offline Engine Info", "Zynk Player v3.0 • 100% Offline • LibVLC + MediaCodec");
-        addA(R.drawable.ic_info, "View diagnostic log", "Check crash & playback error log", "View", () -> {
-            String msg = "=== Last Crash ===\n" + prefs.getLastCrash()
-                    + "\n\n=== Recent Playback Errors ===\n" + prefs.getPlaybackErrorLog();
-            UiHelper.showDialog(UiHelper.dialogBuilder(this)
-                    .setTitle("Diagnostic Log")
-                    .setMessage(msg)
-                    .setPositiveButton("OK", null)
-                    .setNeutralButton("Clear Errors", (d, w) -> prefs.clearPlaybackErrorLog()));
-        });
+        long thumbBytes = ThumbnailCache.getDiskCacheSizeBytes(this);
+        String thumbSizeLabel = Formatter.formatFileSize(this, Math.max(0L, thumbBytes));
+        addA(R.drawable.ic_delete,
+                getString(R.string.settings_clear_cache_title),
+                "Cached thumbnails on disk (" + thumbSizeLabel + ")",
+                "Clear",
+                this::confirmClearThumbnailCache);
+        addA(R.drawable.ic_history,
+                getString(R.string.settings_clear_history_title),
+                getString(R.string.settings_clear_history_sub),
+                "Clear",
+                this::confirmClearWatchHistory);
+        addProtectedBiometricSwitch(R.drawable.ic_vault,
+                "Biometric App Lock",
+                "Require device biometric unlock when opening Zynk Player",
+                prefs.isAppLockEnabled(),
+                enabled -> prefs.setAppLockEnabled(enabled));
+        addProtectedBiometricSwitch(R.drawable.ic_fingerprint,
+                "Vault biometric unlock",
+                "Auto-prompt fingerprint when opening Private Vault",
+                prefs.isVaultBiometricEnabled(),
+                enabled -> prefs.setVaultBiometricEnabled(enabled));
+        addA(R.drawable.ic_info,
+                getString(R.string.settings_privacy_licenses_title),
+                getString(R.string.settings_privacy_licenses_sub),
+                "View",
+                this::showPrivacyAndLicensesDialog);
+        addI(R.drawable.ic_info, "Offline Engine Info",
+                "Zynk Player v" + BuildConfig.VERSION_NAME + " • 100% Offline • LibVLC + MediaCodec");
+        addA(R.drawable.ic_info, "View diagnostic log", "Check, copy, share or clear crash & playback logs", "View",
+                this::showDiagnosticLogDialog);
 
         if (!currentQuery.trim().isEmpty()) {
             filterSettings(currentQuery);
         }
+    }
+
+    private void addProtectedBiometricSwitch(@DrawableRes int iconRes,
+                                             String title,
+                                             String sub,
+                                             boolean currentValue,
+                                             java.util.function.Consumer<Boolean> onChanged) {
+        boolean dark = prefs.isDarkMode();
+        int accent = prefs.getAccentColor();
+        LinearLayout r = plainSettingRow(iconRes);
+        r.addView(buildTitleSubColumn(title, sub));
+
+        final boolean[] checkedState = {currentValue};
+        FrameLayout sw = NexaTheme.buildPillSwitch(this, currentValue, dark, accent);
+        r.addView(sw);
+
+        View.OnClickListener toggleListener = v -> {
+            boolean target = !checkedState[0];
+            if (target) {
+                if (BiometricManager.from(this).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+                        != BiometricManager.BIOMETRIC_SUCCESS) {
+                    Toast.makeText(this, "No biometric lock enrolled on this device", Toast.LENGTH_SHORT).show();
+                    checkedState[0] = false;
+                    NexaTheme.updatePillSwitch(sw, false, prefs.isDarkMode(), prefs.getAccentColor(), true);
+                    onChanged.accept(false);
+                    return;
+                }
+                checkedState[0] = true;
+                NexaTheme.updatePillSwitch(sw, true, prefs.isDarkMode(), prefs.getAccentColor(), true);
+                onChanged.accept(true);
+            } else {
+                confirmBiometricBeforeDisable(title, () -> {
+                    checkedState[0] = false;
+                    NexaTheme.updatePillSwitch(sw, false, prefs.isDarkMode(), prefs.getAccentColor(), true);
+                    onChanged.accept(false);
+                });
+            }
+        };
+        r.setOnClickListener(toggleListener);
+        sw.setOnClickListener(toggleListener);
+
+        r.setTag(title + " " + sub);
+        appendRowToSection(r);
+    }
+
+    void confirmBiometricBeforeDisable(String featureName, Runnable onConfirmed) {
+        if (BiometricManager.from(this).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+                != BiometricManager.BIOMETRIC_SUCCESS) {
+            // No biometric hardware/enrollment left; allow turning off so user isn't locked in a broken toggle
+            onConfirmed.run();
+            return;
+        }
+        try {
+            new BiometricPrompt(this, ContextCompat.getMainExecutor(this),
+                    new BiometricPrompt.AuthenticationCallback() {
+                        @Override
+                        public void onAuthenticationSucceeded(@NonNull BiometricPrompt.AuthenticationResult result) {
+                            onConfirmed.run();
+                        }
+
+                        @Override
+                        public void onAuthenticationError(int errorCode, @NonNull CharSequence errString) {
+                            Toast.makeText(SettingsActivity.this,
+                                    "Authentication required to turn off " + featureName,
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                    }).authenticate(new BiometricPrompt.PromptInfo.Builder()
+                    .setTitle("Confirm identity")
+                    .setSubtitle("Verify biometric to turn off " + featureName)
+                    .setNegativeButtonText("Cancel")
+                    .build());
+        } catch (Exception e) {
+            Toast.makeText(this, "Authentication unavailable", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    void confirmClearThumbnailCache() {
+        long bytes = ThumbnailCache.getDiskCacheSizeBytes(this);
+        String sizeStr = Formatter.formatFileSize(this, Math.max(0L, bytes));
+        UiHelper.showConfirmPillDialog(
+                this,
+                prefs,
+                getString(R.string.settings_clear_cache_title),
+                getString(R.string.settings_clear_cache_confirm_msg) + "\n\nCurrent size: " + sizeStr,
+                "Clear",
+                false,
+                () -> {
+                    ThumbnailCache.clearDiskCache(this);
+                    rebuildPreservingScroll();
+                    Toast.makeText(this, "Thumbnail cache cleared", Toast.LENGTH_SHORT).show();
+                });
+    }
+
+    void confirmClearWatchHistory() {
+        UiHelper.showConfirmPillDialog(
+                this,
+                prefs,
+                getString(R.string.settings_clear_history_title),
+                getString(R.string.settings_clear_history_confirm_msg),
+                "Clear",
+                true,
+                () -> {
+                    prefs.clearWatchHistory();
+                    MainActivity.markLibraryDirty();
+                    Toast.makeText(this, "Watch history cleared", Toast.LENGTH_SHORT).show();
+                });
+    }
+
+    void showPrivacyAndLicensesDialog() {
+        UiHelper.showDialog(UiHelper.dialogBuilder(this)
+                .setTitle(R.string.settings_privacy_licenses_title)
+                .setMessage(R.string.settings_privacy_licenses_body)
+                .setPositiveButton("Close", null));
+    }
+
+    String buildDiagnosticLogText() {
+        return "Zynk Player v" + BuildConfig.VERSION_NAME
+                + "\n\n=== Last Crash ===\n" + prefs.getLastCrash()
+                + "\n\n=== Recent Playback Errors ===\n" + prefs.getPlaybackErrorLog();
+    }
+
+    void clearAllDiagnosticLogs() {
+        prefs.clearPlaybackErrorLog();
+        prefs.clearLastCrash();
+    }
+
+    void showDiagnosticLogDialog() {
+        boolean dark = prefs.isDarkMode();
+        int accent = prefs.getAccentColor();
+        int inkPrimary = NexaTheme.inkPrimary(dark);
+        int inkSecondary = NexaTheme.inkSecondary(dark);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(UiHelper.dp(this, 20), UiHelper.dp(this, 18), UiHelper.dp(this, 20), UiHelper.dp(this, 16));
+
+        TextView title = new TextView(this);
+        title.setText(R.string.diag_log_title);
+        title.setTextColor(inkPrimary);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+        title.setTypeface(NexaTheme.inter(this, 700));
+        root.addView(title);
+
+        final String logText = buildDiagnosticLogText();
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackground(NexaTheme.roundedShape(NexaTheme.pillBg(dark), UiHelper.dp(this, 12)));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, UiHelper.dp(this, 260));
+        slp.topMargin = UiHelper.dp(this, 12);
+
+        TextView msgTv = new TextView(this);
+        msgTv.setText(logText);
+        msgTv.setTextColor(inkSecondary);
+        msgTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        msgTv.setTypeface(Typeface.MONOSPACE);
+        msgTv.setTextIsSelectable(true);
+        int pad = UiHelper.dp(this, 12);
+        msgTv.setPadding(pad, pad, pad, pad);
+        scroll.addView(msgTv);
+        root.addView(scroll, slp);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.topMargin = UiHelper.dp(this, 14);
+
+        final AlertDialog dlg = UiHelper.dialogBuilder(this).setView(root).create();
+
+        TextView btnCopy = buildLogActionPill(getString(R.string.diag_log_copy), accent, false, dark);
+        btnCopy.setOnClickListener(v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("Zynk Player Diagnostic Log", logText));
+            }
+            Toast.makeText(this, R.string.diag_log_copied, Toast.LENGTH_SHORT).show();
+        });
+
+        TextView btnShare = buildLogActionPill(getString(R.string.diag_log_share), accent, false, dark);
+        btnShare.setOnClickListener(v -> {
+            try {
+                NexaApp.suppressNextBackgroundLock();
+                Intent share = new Intent(Intent.ACTION_SEND);
+                share.setType("text/plain");
+                share.putExtra(Intent.EXTRA_SUBJECT, "Zynk Player Diagnostic Log");
+                share.putExtra(Intent.EXTRA_TEXT, logText);
+                startActivity(Intent.createChooser(share, getString(R.string.diag_log_share)));
+            } catch (Exception e) {
+                NexaApp.clearBackgroundLockSuppression();
+                Toast.makeText(this, "No app available to share logs", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        TextView btnClear = buildLogActionPill(getString(R.string.diag_log_clear_all), 0xFFF43F5E, true, dark);
+        btnClear.setOnClickListener(v -> {
+            clearAllDiagnosticLogs();
+            msgTv.setText(buildDiagnosticLogText());
+            Toast.makeText(this, R.string.diag_log_cleared, Toast.LENGTH_SHORT).show();
+        });
+
+        LinearLayout.LayoutParams pillLp1 = new LinearLayout.LayoutParams(0, UiHelper.dp(this, 48), 1f);
+        pillLp1.setMarginEnd(UiHelper.dp(this, 8));
+        LinearLayout.LayoutParams pillLp2 = new LinearLayout.LayoutParams(0, UiHelper.dp(this, 48), 1f);
+        pillLp2.setMarginEnd(UiHelper.dp(this, 8));
+        LinearLayout.LayoutParams pillLp3 = new LinearLayout.LayoutParams(0, UiHelper.dp(this, 48), 1.15f);
+        actions.addView(btnCopy, pillLp1);
+        actions.addView(btnShare, pillLp2);
+        actions.addView(btnClear, pillLp3);
+        root.addView(actions, alp);
+
+        TextView btnClose = buildLogActionPill("Close", inkSecondary, false, dark);
+        btnClose.setOnClickListener(v -> dlg.dismiss());
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, UiHelper.dp(this, 48));
+        closeLp.topMargin = UiHelper.dp(this, 8);
+        root.addView(btnClose, closeLp);
+
+        dlg.show();
+        if (dlg.getWindow() != null) {
+            dlg.getWindow().setBackgroundDrawable(NexaTheme.roundedShape(
+                    NexaTheme.surfaceElevated(dark), UiHelper.dp(this, 26)));
+        }
+    }
+
+    private TextView buildLogActionPill(String label, int color, boolean filled, boolean dark) {
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setGravity(Gravity.CENTER);
+        tv.setSingleLine(true);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tv.setTypeface(NexaTheme.inter(this, 600));
+        tv.setMinimumHeight(UiHelper.dp(this, 48));
+        if (filled) {
+            tv.setTextColor(Color.WHITE);
+            tv.setBackground(NexaTheme.roundedShape(color, UiHelper.dp(this, 14)));
+        } else {
+            tv.setTextColor(color);
+            tv.setBackground(NexaTheme.roundedStrokeShape(
+                    Color.TRANSPARENT, NexaTheme.borderPopover(dark), UiHelper.dp(this, 1), UiHelper.dp(this, 14)));
+        }
+        return tv;
     }
 
     private void showManageSafDialog(ArrayList<CustomFolderEntry> safFolders) {

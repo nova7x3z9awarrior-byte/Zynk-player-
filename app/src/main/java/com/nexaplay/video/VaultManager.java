@@ -147,6 +147,7 @@ public class VaultManager {
                 .putString("pin_hash", hashPin(pin, salt))
                 .putInt("pin_fail_count", 0)
                 .putLong("pin_lock_until_ms", 0L)
+                .putLong("pin_lock_until_elapsed_ms", 0L)
                 .commit();
         getOrCreateGcmKey();
     }
@@ -174,20 +175,43 @@ public class VaultManager {
     }
 
     public long getLockoutRemainingMs() {
-        long until = prefs.getLong("pin_lock_until_ms", 0L);
-        if (until <= 0L) return 0L;
-        long rem = until - System.currentTimeMillis();
-        if (rem <= 0L) {
-            prefs.edit().putLong("pin_lock_until_ms", 0L).commit();
+        long untilElapsed = prefs.getLong("pin_lock_until_elapsed_ms", 0L);
+        long nowElapsed = android.os.SystemClock.elapsedRealtime();
+        if (untilElapsed > 0L) {
+            // Handle reboot (elapsedRealtime restarted from 0 below saved wall-clock sanity window)
+            long rem = untilElapsed - nowElapsed;
+            if (rem > 0L && rem <= LOCKOUT_DURATION_MS + 5_000L) {
+                return rem;
+            }
+            if (rem <= 0L) {
+                prefs.edit()
+                        .putLong("pin_lock_until_elapsed_ms", 0L)
+                        .putLong("pin_lock_until_ms", 0L)
+                        .commit();
+                return 0L;
+            }
+            // Reboot detected: fall through to wall-clock fallback capped at LOCKOUT_DURATION_MS
+        }
+        long untilWall = prefs.getLong("pin_lock_until_ms", 0L);
+        if (untilWall <= 0L) return 0L;
+        long remWall = untilWall - System.currentTimeMillis();
+        if (remWall <= 0L) {
+            prefs.edit()
+                    .putLong("pin_lock_until_elapsed_ms", 0L)
+                    .putLong("pin_lock_until_ms", 0L)
+                    .commit();
             return 0L;
         }
-        return rem;
+        long clamped = Math.min(remWall, LOCKOUT_DURATION_MS);
+        prefs.edit().putLong("pin_lock_until_elapsed_ms", nowElapsed + clamped).commit();
+        return clamped;
     }
 
     public void resetPinLockout() {
         prefs.edit()
                 .putInt("pin_fail_count", 0)
                 .putLong("pin_lock_until_ms", 0L)
+                .putLong("pin_lock_until_elapsed_ms", 0L)
                 .commit();
     }
 
@@ -203,10 +227,12 @@ public class VaultManager {
         }
         int nextFails = getFailedPinAttempts() + 1;
         if (nextFails >= MAX_PIN_ATTEMPTS) {
-            long until = System.currentTimeMillis() + LOCKOUT_DURATION_MS;
+            long untilWall = System.currentTimeMillis() + LOCKOUT_DURATION_MS;
+            long untilElapsed = android.os.SystemClock.elapsedRealtime() + LOCKOUT_DURATION_MS;
             prefs.edit()
                     .putInt("pin_fail_count", nextFails)
-                    .putLong("pin_lock_until_ms", until)
+                    .putLong("pin_lock_until_ms", untilWall)
+                    .putLong("pin_lock_until_elapsed_ms", untilElapsed)
                     .commit();
             return new PinCheckResult(false, true, LOCKOUT_DURATION_MS, nextFails, 0);
         }
@@ -254,7 +280,9 @@ public class VaultManager {
             byte[] out = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
             spec.clearPassword();
             return Base64.encodeToString(out, Base64.NO_WRAP);
-        } catch (Exception e) { return sha256(pin); }
+        } catch (Exception e) {
+            throw new IllegalStateException("PBKDF2 unavailable for PIN hashing", e);
+        }
     }
 
     private String sha256(String in) {
@@ -283,16 +311,50 @@ public class VaultManager {
         } catch (Exception e) { throw new IllegalStateException(e); }
     }
 
-    private SecretKey getFastMasterKey() {
-        String b64 = prefs.getString("fast_ctr_key", null);
-        if (b64 == null) {
-            byte[] k = new byte[32];
-            new SecureRandom().nextBytes(k);
-            b64 = Base64.encodeToString(k, Base64.NO_WRAP);
-            prefs.edit().putString("fast_ctr_key", b64).apply();
-            return new SecretKeySpec(k, "AES");
+    private void storeWrappedFastMasterKey(byte[] rawKey) {
+        try {
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.ENCRYPT_MODE, getOrCreateGcmKey());
+            byte[] iv = c.getIV();
+            byte[] enc = c.doFinal(rawKey);
+            prefs.edit()
+                    .putString("fast_ctr_key_enc", Base64.encodeToString(enc, Base64.NO_WRAP))
+                    .putString("fast_ctr_key_iv", Base64.encodeToString(iv, Base64.NO_WRAP))
+                    .remove("fast_ctr_key")
+                    .commit();
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to wrap vault master key", e);
         }
-        return new SecretKeySpec(Base64.decode(b64, Base64.NO_WRAP), "AES");
+    }
+
+    private SecretKey getFastMasterKey() {
+        String encB64 = prefs.getString("fast_ctr_key_enc", null);
+        String ivB64 = prefs.getString("fast_ctr_key_iv", null);
+        if (encB64 != null && ivB64 != null) {
+            try {
+                Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+                c.init(Cipher.DECRYPT_MODE, getOrCreateGcmKey(),
+                        new GCMParameterSpec(128, Base64.decode(ivB64, Base64.NO_WRAP)));
+                byte[] raw = c.doFinal(Base64.decode(encB64, Base64.NO_WRAP));
+                return new SecretKeySpec(raw, "AES");
+            } catch (Exception e) {
+                throw new IllegalStateException("Failed to unwrap vault master key", e);
+            }
+        }
+        String legacyB64 = prefs.getString("fast_ctr_key", null);
+        if (legacyB64 != null) {
+            byte[] raw = Base64.decode(legacyB64, Base64.NO_WRAP);
+            storeWrappedFastMasterKey(raw);
+            return new SecretKeySpec(raw, "AES");
+        }
+        byte[] k = new byte[32];
+        new SecureRandom().nextBytes(k);
+        storeWrappedFastMasterKey(k);
+        return new SecretKeySpec(k, "AES");
+    }
+
+    SecretKey getFastMasterKeyForTests() {
+        return getFastMasterKey();
     }
 
     private File getVaultDir() {

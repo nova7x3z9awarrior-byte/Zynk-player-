@@ -426,7 +426,9 @@ final class UiHelper {
 
             WindowCompat.setDecorFitsSystemWindows(w, false);
             w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            w.setNavigationBarColor(landscape ? Color.TRANSPARENT : sheetColor);
+            if (Build.VERSION.SDK_INT < 35) {
+                w.setNavigationBarColor(landscape ? Color.TRANSPARENT : sheetColor);
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 w.setNavigationBarContrastEnforced(false);
             }

@@ -141,12 +141,15 @@ final class NexaTheme {
         return d;
     }
 
+    @SuppressWarnings("deprecation")
     static void applySystemBars(Activity act, boolean dark, int statusBarColor, int navBarColor) {
         if (act == null) return;
         Window w = act.getWindow();
         if (w == null) return;
-        w.setStatusBarColor(statusBarColor);
-        w.setNavigationBarColor(navBarColor);
+        if (Build.VERSION.SDK_INT < 35) {
+            w.setStatusBarColor(statusBarColor);
+            w.setNavigationBarColor(navBarColor);
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             w.setNavigationBarContrastEnforced(false);
         }

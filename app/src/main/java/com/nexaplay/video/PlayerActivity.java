@@ -645,6 +645,20 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
         });
         hideControlsImmediately();
 
+        getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                handleBackNavigation();
+            }
+        });
+        if (prefs.isAppLockEnabled() && !MainActivity.isAppSessionUnlocked()
+                && getIntent() != null && Intent.ACTION_VIEW.equals(getIntent().getAction())) {
+            Intent lockIntent = new Intent(this, MainActivity.class);
+            lockIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(lockIntent);
+            finish();
+            return;
+        }
         boolean reattachIntent = getIntent() != null && getIntent().getBooleanExtra("reattach_bg_session", false);
         if (getIntent() != null) getIntent().removeExtra("reattach_bg_session");
         handleLaunchIntent(getIntent());
@@ -1400,6 +1414,26 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
         playCurrentIndex();
     }
 
+    static boolean isSafeExternalFilePath(Context ctx, @Nullable String rawPath) {
+        if (ctx == null || rawPath == null || rawPath.isEmpty()) return false;
+        try {
+            String target = new File(rawPath).getCanonicalPath();
+            File filesDir = ctx.getFilesDir();
+            if (filesDir != null) {
+                String filesCanon = filesDir.getCanonicalPath();
+                if (target.equals(filesCanon) || target.startsWith(filesCanon + File.separator)) return false;
+            }
+            String dataDir = ctx.getApplicationInfo().dataDir;
+            if (dataDir != null && !dataDir.isEmpty()) {
+                String dataCanon = new File(dataDir).getCanonicalPath();
+                if (target.equals(dataCanon) || target.startsWith(dataCanon + File.separator)) return false;
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private void handleLaunchIntent(Intent intent) {
         if (intent == null) return;
         launchedFromResume = intent.getBooleanExtra("from_resume", false);
@@ -1408,6 +1442,11 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
             VideoItem ext = new VideoItem();
             ext.title = resolveDisplayName(data);
             if ("file".equalsIgnoreCase(data.getScheme()) && data.getPath() != null) {
+                if (!isSafeExternalFilePath(this, data.getPath())) {
+                    Toast.makeText(this, "Access to private app path denied", Toast.LENGTH_SHORT).show();
+                    finish();
+                    return;
+                }
                 ext.path = data.getPath();
             } else {
                 ext.path = data.toString();
@@ -1417,7 +1456,11 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
             PlaylistHolder.currentIndex = 0;
         } else if (PlaylistHolder.currentList.isEmpty() && intent.hasExtra("fallback_path")) {
             VideoItem fb = new VideoItem();
-            fb.path = intent.getStringExtra("fallback_path");
+            String fbPath = intent.getStringExtra("fallback_path");
+            if (fbPath != null && fbPath.startsWith("/") && !isSafeExternalFilePath(this, fbPath)) {
+                return;
+            }
+            fb.path = fbPath;
             fb.title = intent.getStringExtra("fallback_title");
             PlaylistHolder.currentList.add(fb);
             PlaylistHolder.currentIndex = 0;
@@ -2324,12 +2367,15 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
         hideSystemUI();
     }
 
+    @SuppressWarnings("deprecation")
     private void applyTransparentPlayerSystemBars() {
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION
                 | WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-        getWindow().setStatusBarColor(Color.TRANSPARENT);
-        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT < 35) {
+            getWindow().setStatusBarColor(Color.TRANSPARENT);
+            getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             getWindow().setNavigationBarContrastEnforced(false);
             getWindow().setStatusBarContrastEnforced(false);
@@ -5578,10 +5624,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
         finish();
     }
 
-    @Override
-    public void onBackPressed() {
-        handleBackNavigation();
-    }
+
 
     // --- LIFECYCLE & PIP / BACKGROUND CLEANUP ---
 

@@ -177,28 +177,35 @@ public final class NexaPlaybackEngineHolder {
 
     private void attachHeadlessVlcListener() {
         if (vlcPlayer == null) return;
-        vlcPlayer.setEventListener(ev -> mainHandler.post(() -> {
-            if (!headlessMode || attachedCallbacks != null || activeEngine != ENGINE_VLC || vlcPlayer == null) return;
-            if (ev.type == MediaPlayer.Event.LengthChanged) {
-                long len = ev.getLengthChanged();
-                if (len > 0) totalLen = len;
-            } else if (ev.type == MediaPlayer.Event.Playing) {
-                isEnded = false;
-                isPausedByUser = false;
-                updateSessionState(PlaybackState.STATE_PLAYING);
-                if (appContext != null) NexaPlaybackService.updateIfRunning(appContext);
-            } else if (ev.type == MediaPlayer.Event.Paused) {
-                isPausedByUser = true;
-                updateSessionState(PlaybackState.STATE_PAUSED);
-                if (appContext != null) NexaPlaybackService.updateIfRunning(appContext);
-            } else if (ev.type == MediaPlayer.Event.EndReached) {
-                handleHeadlessPlaybackEnded();
-            } else if (ev.type == MediaPlayer.Event.EncounteredError) {
-                isPausedByUser = true;
-                updateSessionState(PlaybackState.STATE_ERROR);
-                if (appContext != null) NexaPlaybackService.updateIfRunning(appContext);
-            }
-        }));
+        vlcPlayer.setEventListener(ev -> {
+            if (ev == null) return;
+            mainHandler.post(() -> {
+                if (!headlessMode || attachedCallbacks != null || activeEngine != ENGINE_VLC || vlcPlayer == null) return;
+                if (ev.type == MediaPlayer.Event.LengthChanged) {
+                    long len = ev.getLengthChanged();
+                    if (len > 0) {
+                        totalLen = len;
+                        updateSessionMetadata(getCurrentPlaylistItem());
+                        updateSessionState(isPlaybackRunning() ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED);
+                    }
+                } else if (ev.type == MediaPlayer.Event.Playing) {
+                    isEnded = false;
+                    isPausedByUser = false;
+                    updateSessionState(PlaybackState.STATE_PLAYING);
+                    if (appContext != null) NexaPlaybackService.updateIfRunning(appContext);
+                } else if (ev.type == MediaPlayer.Event.Paused) {
+                    isPausedByUser = true;
+                    updateSessionState(PlaybackState.STATE_PAUSED);
+                    if (appContext != null) NexaPlaybackService.updateIfRunning(appContext);
+                } else if (ev.type == MediaPlayer.Event.EndReached) {
+                    handleHeadlessPlaybackEnded();
+                } else if (ev.type == MediaPlayer.Event.EncounteredError) {
+                    isPausedByUser = true;
+                    updateSessionState(PlaybackState.STATE_ERROR);
+                    if (appContext != null) NexaPlaybackService.updateIfRunning(appContext);
+                }
+            });
+        });
     }
 
     public void applyAudioFxForExoSession(@Nullable Context context, int sid) {
@@ -676,6 +683,7 @@ public final class NexaPlaybackEngineHolder {
 
     public void stopAndReleasePlayerOnly() {
         headlessMode = false;
+        mainHandler.removeCallbacksAndMessages(null);
         audioFxHelper.release();
         if (exoPlayer != null) {
             if (headlessExoListener != null) {

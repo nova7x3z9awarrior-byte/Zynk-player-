@@ -610,6 +610,13 @@ class ZynkMediaRepository private constructor(
         }
     }
 
+    fun clearHistoryOnly() {
+        historyList.clear()
+        ioExecutor.execute {
+            db.historyDao().clearBlocking()
+        }
+    }
+
     fun flushPendingForTests() {
         val latch = CountDownLatch(1)
         ioExecutor.execute { latch.countDown() }

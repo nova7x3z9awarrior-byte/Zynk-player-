@@ -909,7 +909,26 @@ public class PrefsManager {
         } catch (Exception ignored) {}
     }
 
+    public int getHomeViewMode() {
+        return p.getInt("home_view_mode", 0) == 1 ? 1 : 0; // 0 = All Folders, 1 = All Videos
+    }
+
+    public void setHomeViewMode(int mode) {
+        p.edit().putInt("home_view_mode", mode == 1 ? 1 : 0).apply();
+    }
+
     public String getLastCrash() { return p.getString("last_crash", "No crashes recorded"); }
+
+    public void clearLastCrash() {
+        p.edit().remove("last_crash").apply();
+    }
+
+    public void clearWatchHistory() {
+        p.edit().remove("history").apply();
+        try {
+            repo.clearHistoryOnly();
+        } catch (Exception ignored) {}
+    }
 
     public synchronized void recordPlaybackError(String entry) {
         if (entry == null || entry.trim().isEmpty()) return;

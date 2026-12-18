@@ -7,6 +7,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ServiceInfo;
 import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.os.IBinder;
@@ -61,14 +62,14 @@ public class NexaPlaybackService extends Service {
 
         if (ACTION_CLOSE.equals(action)) {
             holder.bgServiceActive = false;
-            stopForeground(true);
+            stopForegroundCompat();
             stopSelf();
             holder.handleCloseFromService(this);
             return START_NOT_STICKY;
         }
         if (!holder.hasActiveSession) {
             holder.bgServiceActive = false;
-            stopForeground(true);
+            stopForegroundCompat();
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -84,9 +85,17 @@ public class NexaPlaybackService extends Service {
 
         Notification notif = buildNotification(holder);
         try {
-            startForeground(NOTIFICATION_ID, notif);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            } else {
+                startForeground(NOTIFICATION_ID, notif);
+            }
         } catch (Exception ignored) {}
         return START_NOT_STICKY;
+    }
+
+    private void stopForegroundCompat() {
+        stopForeground(STOP_FOREGROUND_REMOVE);
     }
 
     @Override
@@ -99,7 +108,7 @@ public class NexaPlaybackService extends Service {
     public void onTaskRemoved(Intent rootIntent) {
         NexaPlaybackEngineHolder holder = NexaPlaybackEngineHolder.get();
         if (!holder.isPlaybackRunning()) {
-            stopForeground(true);
+            stopForegroundCompat();
             stopSelf();
             holder.stopAndReleaseAll(this);
         }
