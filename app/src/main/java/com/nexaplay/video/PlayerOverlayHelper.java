@@ -18,9 +18,13 @@ import android.widget.GridLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -457,7 +461,17 @@ final class PlayerOverlayHelper {
 
     // --- 4. PLAYING QUEUE SHEET ---
 
+    private static final class QueueEntry {
+        final int playlistIndex;
+        final VideoItem item;
+        QueueEntry(int playlistIndex, VideoItem item) {
+            this.playlistIndex = playlistIndex;
+            this.item = item;
+        }
+    }
+
     static void showPlayingQueueSheet(PlayerActivity act, Host host) {
+        if (act == null || act.isFinishing() || act.isDestroyed()) return;
         if (PlaylistHolder.currentList == null || PlaylistHolder.currentList.isEmpty()) {
             host.showHud("Queue is empty");
             return;
@@ -494,45 +508,75 @@ final class PlayerOverlayHelper {
 
         root.addView(headerRow, hlp);
 
-        MaxHeightScrollView scroll = new MaxHeightScrollView(act);
-        scroll.setMaxHeightFraction(0.42f);
-        LinearLayout listCol = new LinearLayout(act);
-        listCol.setOrientation(LinearLayout.VERTICAL);
-
-        final View[] activeViewHolder = new View[1];
-        final Runnable[] rebuildQueue = new Runnable[1];
-        final float thumbRadius = UiHelper.dp(act, 10);
-        int thumbW = UiHelper.dp(act, 104);
-        int thumbH = UiHelper.dp(act, 58);
-
-        final int accent = accent(host);
-        Runnable syncRepeatIcon = () -> {
-            int rm = host.getRepeatMode();
-            btnRepeat.setImageTintList(ColorStateList.valueOf(rm > 0 ? accent : Color.WHITE));
-            btnRepeat.setAlpha(rm > 0 ? 1f : 0.85f);
+        final int maxQueueHeightPx = Math.max(1, Math.round(act.getResources().getDisplayMetrics().heightPixels * 0.42f));
+        RecyclerView rv = new RecyclerView(act) {
+            @Override
+            protected void onMeasure(int widthSpec, int heightSpec) {
+                int mode = MeasureSpec.getMode(heightSpec);
+                int size = MeasureSpec.getSize(heightSpec);
+                int capped = (mode == MeasureSpec.UNSPECIFIED) ? maxQueueHeightPx : Math.min(size, maxQueueHeightPx);
+                super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(capped, MeasureSpec.AT_MOST));
+            }
         };
-        syncRepeatIcon.run();
-        btnShuffle.setImageTintList(ColorStateList.valueOf(Color.WHITE));
+        LinearLayoutManager lm = new LinearLayoutManager(act);
+        rv.setLayoutManager(lm);
+        rv.setNestedScrollingEnabled(true);
+        rv.setItemAnimator(null);
 
-        rebuildQueue[0] = () -> {
-            listCol.removeAllViews();
-            activeViewHolder[0] = null;
-            for (int i = 0; i < PlaylistHolder.currentList.size(); i++) {
-                final int idx = i;
-                VideoItem item = PlaylistHolder.currentList.get(i);
-                boolean isActive = idx == PlaylistHolder.currentIndex;
+        final float thumbRadius = UiHelper.dp(act, 10);
+        final int thumbW = UiHelper.dp(act, 104);
+        final int thumbH = UiHelper.dp(act, 58);
+        final int accent = accent(host);
 
+        final ArrayList<QueueEntry> entries = new ArrayList<>();
+        Runnable populateEntries = () -> {
+            entries.clear();
+            List<VideoItem> curList = PlaylistHolder.currentList;
+            if (curList == null) return;
+            for (int i = 0; i < curList.size(); i++) {
+                VideoItem it = curList.get(i);
+                if (it != null) entries.add(new QueueEntry(i, it));
+            }
+        };
+        populateEntries.run();
+        if (entries.isEmpty()) {
+            bs.dismiss();
+            host.showHud("Queue is empty");
+            return;
+        }
+
+        class QueueVH extends RecyclerView.ViewHolder {
+            final FrameLayout thumbBox;
+            final ImageView ivThumb;
+            final TextView tvName;
+            final TextView tvDur;
+            final GradientDrawable border;
+
+            QueueVH(LinearLayout row, FrameLayout thumbBox, ImageView ivThumb,
+                    TextView tvName, TextView tvDur, GradientDrawable border) {
+                super(row);
+                this.thumbBox = thumbBox;
+                this.ivThumb = ivThumb;
+                this.tvName = tvName;
+                this.tvDur = tvDur;
+                this.border = border;
+            }
+        }
+
+        final RecyclerView.Adapter<QueueVH> adapter = new RecyclerView.Adapter<QueueVH>() {
+            @NonNull
+            @Override
+            public QueueVH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
                 LinearLayout row = new LinearLayout(act);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setPadding(0, UiHelper.dp(act, 5), 0, UiHelper.dp(act, 5));
-                if (isActive) activeViewHolder[0] = row;
+                row.setLayoutParams(new RecyclerView.LayoutParams(-1, -2));
 
                 FrameLayout thumbBox = new FrameLayout(act);
                 GradientDrawable border = new GradientDrawable();
                 border.setColor(NexaTheme.pillBg(true));
                 border.setCornerRadius(thumbRadius);
-                border.setStroke(UiHelper.dp(act, 1), isActive ? accent : NexaTheme.lineSubtle(true));
                 thumbBox.setBackground(border);
                 thumbBox.setOutlineProvider(new ViewOutlineProvider() {
                     @Override public void getOutline(View view, Outline outline) {
@@ -545,7 +589,6 @@ final class PlayerOverlayHelper {
                 iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 iv.setContentDescription(null);
                 thumbBox.addView(iv, new FrameLayout.LayoutParams(-1, -1));
-                VideoAdapter.loadThumbnail(act, item, iv);
 
                 LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(thumbW, thumbH);
                 tlp.setMarginEnd(UiHelper.dp(act, 14));
@@ -555,18 +598,13 @@ final class PlayerOverlayHelper {
                 textCol.setOrientation(LinearLayout.VERTICAL);
 
                 TextView tvName = new TextView(act);
-                tvName.setText(item.title != null ? item.title : "Video");
-                tvName.setTextColor(isActive ? accent : NexaTheme.textPrimary(true));
                 tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-                tvName.setTypeface(NexaTheme.inter(act, isActive ? 600 : 500));
                 tvName.setMaxLines(2);
                 tvName.setEllipsize(TextUtils.TruncateAt.END);
                 tvName.setLineSpacing(UiHelper.dp(act, 1.5f), 1.0f);
                 textCol.addView(tvName);
 
                 TextView tvDur = new TextView(act);
-                tvDur.setText(item.duration > 0 ? host.formatTime(item.duration) : "00:00");
-                tvDur.setTextColor(isActive ? accent : NexaTheme.textSecondary(true));
                 tvDur.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
                 tvDur.setTypeface(NexaTheme.inter(act, 400));
                 tvDur.setFontFeatureSettings("tnum");
@@ -574,16 +612,59 @@ final class PlayerOverlayHelper {
                 textCol.addView(tvDur);
 
                 row.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));
-                row.setOnClickListener(v -> {
+                return new QueueVH(row, thumbBox, iv, tvName, tvDur, border);
+            }
+
+            @Override
+            public void onBindViewHolder(@NonNull QueueVH h, int position) {
+                if (position < 0 || position >= entries.size()) return;
+                QueueEntry entry = entries.get(position);
+                VideoItem item = entry.item;
+                boolean isActive = entry.playlistIndex == PlaylistHolder.currentIndex;
+
+                h.border.setStroke(UiHelper.dp(act, 1), isActive ? accent : NexaTheme.lineSubtle(true));
+                h.tvName.setText(item.title != null ? item.title : "Video");
+                h.tvName.setTextColor(isActive ? accent : NexaTheme.textPrimary(true));
+                h.tvName.setTypeface(NexaTheme.inter(act, isActive ? 600 : 500));
+                h.tvDur.setText(item.duration > 0 ? host.formatTime(item.duration) : "00:00");
+                h.tvDur.setTextColor(isActive ? accent : NexaTheme.textSecondary(true));
+                VideoAdapter.loadThumbnail(act, item, h.ivThumb);
+
+                h.itemView.setOnClickListener(v -> {
                     bs.dismiss();
-                    if (idx != PlaylistHolder.currentIndex) {
-                        host.onQueueItemSelected(idx);
+                    if (entry.playlistIndex != PlaylistHolder.currentIndex) {
+                        host.onQueueItemSelected(entry.playlistIndex);
                     }
                 });
-                listCol.addView(row);
+            }
+
+            @Override
+            public int getItemCount() {
+                return entries.size();
             }
         };
-        rebuildQueue[0].run();
+        rv.setAdapter(adapter);
+
+        Runnable syncRepeatIcon = () -> {
+            int rm = host.getRepeatMode();
+            btnRepeat.setImageTintList(ColorStateList.valueOf(rm > 0 ? accent : Color.WHITE));
+            btnRepeat.setAlpha(rm > 0 ? 1f : 0.85f);
+        };
+        syncRepeatIcon.run();
+        btnShuffle.setImageTintList(ColorStateList.valueOf(Color.WHITE));
+
+        Runnable scrollToActive = () -> {
+            int activePos = -1;
+            for (int i = 0; i < entries.size(); i++) {
+                if (entries.get(i).playlistIndex == PlaylistHolder.currentIndex) {
+                    activePos = i;
+                    break;
+                }
+            }
+            if (activePos >= 0) {
+                lm.scrollToPositionWithOffset(activePos, UiHelper.dp(act, 40));
+            }
+        };
 
         btnRepeat.setOnClickListener(v -> {
             host.onToggleRepeatMode();
@@ -592,23 +673,16 @@ final class PlayerOverlayHelper {
         btnShuffle.setOnClickListener(v -> {
             host.onShuffleQueueClicked();
             btnShuffle.setImageTintList(ColorStateList.valueOf(accent));
-            rebuildQueue[0].run();
+            populateEntries.run();
+            adapter.notifyDataSetChanged();
+            scrollToActive.run();
         });
 
-        scroll.addView(listCol);
-        root.addView(scroll);
-
-        if (activeViewHolder[0] != null) {
-            scroll.post(() -> {
-                if (activeViewHolder[0] != null) {
-                    scroll.scrollTo(0, Math.max(0, activeViewHolder[0].getTop() - UiHelper.dp(act, 40)));
-                }
-            });
-        }
-
+        root.addView(rv, new LinearLayout.LayoutParams(-1, -2));
         bs.setContentView(root);
         UiHelper.setupCompactPlayerSheet(bs);
         bs.show();
+        rv.post(scrollToActive);
     }
 
     // --- 5. RESUME MODE SHEET ---

@@ -22,6 +22,7 @@ import android.os.Looper;
 import android.os.Parcelable;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.TypedValue;
@@ -78,10 +79,10 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvTopTitle, tvEmpty, tvSelectedCount, tvAllFoldersDrop, tvNavVideo, tvNavSettings, tvCountSummary, tvPullRefresh;
     private TextView tvChipContinue, tvChipRecentlyAdded, tvChipRecent, tvChipPrivate, tvChipPlaylist, tvChipFavorites, tvResumeTitle;
     private TextView tvSortLabel, tvActiveFilterName, btnClearQuickFilter, btnClearSearch, btnBatchCancel;
-    private TextView tvMeSettingsTitle, tvMeSettingsSub, tvMeVaultTitle, tvMeVaultSub, tvMeDarkTitle, tvMeThemeStatus;
+    private TextView tvMeSettingsTitle, tvMeSettingsSub, tvMeVaultTitle, tvMeVaultSub;
     private ImageView btnBackMain, btnSearch, btnTopMore, ivNavVideo, ivNavSettings, ivSortIcon, ivSearchPillIcon, ivViewDropdownChevron;
     private ImageView ivChipContinue, ivChipRecentlyAdded, ivChipRecent, ivChipPrivate, ivChipPlaylist, ivChipFavorites;
-    private ImageView ivEmptyIcon, ivTabSettingsIcon, ivTabVaultIcon, ivMeThemeIcon, ivMeChevron1, ivMeChevron2;
+    private ImageView ivEmptyIcon, ivTabSettingsIcon, ivTabVaultIcon, ivMeChevron1, ivMeChevron2;
     private ImageView btnBatchPlayAll, btnBatchInfo, btnBatchMore;
     private View btnActionSelectAll, btnActionCopy, btnActionMove, btnActionRename, btnActionVault, btnActionDelete;
     private ImageView ivActionSelectAll, ivActionCopy, ivActionMove, ivActionRename, ivActionVault, ivActionDelete;
@@ -89,11 +90,22 @@ public class MainActivity extends AppCompatActivity {
     private EditText etSearchQuery;
     private ProgressBar scanProgressBar, pullRefreshSpinner;
     private LinearLayout fabResumePill, emptyContainer, pullRefreshHeader, searchDrawerContainer, searchPillBox, activeFilterBar;
+    private LinearLayout permissionEmptyContainer, btnPermissionWhy;
+    private ImageView ivPermissionFolder, ivPermissionWhyIcon;
+    private TextView tvPermissionDesc, btnPermissionAllowAccess, tvPermissionWhy;
+    private boolean allFilesDialogShowing = false;
+    private boolean allFilesPromptDismissed = false;
+    private AlertDialog allFilesDialog = null;
     private LinearLayout chipContinue, chipRecentlyAdded, chipRecent, chipPrivate, chipPlaylist, chipFavorites;
-    private FrameLayout emptyIconBadge, meIconSettingsBg, meIconVaultBg, meIconThemeBg, meDarkModeSwitchHost, meDarkModeSwitch;
+    private FrameLayout emptyIconBadge, meIconSettingsBg, meIconVaultBg;
     private View topBar, selectionHeaderBar, selectionActionBar, chipBar, subFilterBar, mainRoot, settingsTabPanel, homeCoordinator;
     private View headerContainer, collapsibleHeader, subBarDivider, meHeaderDivider, bottomBar, bottomDivider, footerContainer, footerNavSpacer;
-    private View activeFilterDot, selActionDivider, meDiv1, meDiv2, rowMeDarkMode, btnSortView, btnViewDropdown;
+    private View exitToastPill, exitToastLogoBadge;
+    private TextView tvExitToastLabel;
+    private long lastBackPressMs = 0L;
+    private static final long EXIT_BACK_WINDOW_MS = 2000L;
+    private final Runnable hideExitPillRunnable = this::hideExitToastPill;
+    private View activeFilterDot, selActionDivider, meDiv1, btnSortView, btnViewDropdown;
     private View destinationPickerOverlay, pickerHeader, pickerSafeSpacer, pickerTopDivider, pickerBottomDivider, pickerBottomBar, btnPickerBack, btnPickerClose;
     private ImageView ivPickerCreateIcon;
     private TextView tvPickerTitle, tvPickerBreadcrumb, tvPickerEmpty, btnPickerConfirm, tvPickerCreateLabel;
@@ -315,7 +327,7 @@ public class MainActivity extends AppCompatActivity {
         loadSortForCurrentScope();
         lastAppliedDark = prefs.isDarkMode();
         lastAppliedAccent = prefs.getAccentIndex();
-        AppCompatDelegate.setDefaultNightMode(lastAppliedDark ? AppCompatDelegate.MODE_NIGHT_YES : AppCompatDelegate.MODE_NIGHT_NO);
+        AppCompatDelegate.setDefaultNightMode(prefs.getAppCompatNightMode());
         super.onCreate(savedInstanceState);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         setContentView(R.layout.activity_main);
@@ -335,6 +347,19 @@ public class MainActivity extends AppCompatActivity {
         emptyContainer = findViewById(R.id.emptyContainer);
         emptyIconBadge = findViewById(R.id.emptyIconBadge);
         ivEmptyIcon = findViewById(R.id.ivEmptyIcon);
+        permissionEmptyContainer = findViewById(R.id.permissionEmptyContainer);
+        ivPermissionFolder = findViewById(R.id.ivPermissionFolder);
+        tvPermissionDesc = findViewById(R.id.tvPermissionDesc);
+        btnPermissionAllowAccess = findViewById(R.id.btnPermissionAllowAccess);
+        btnPermissionWhy = findViewById(R.id.btnPermissionWhy);
+        ivPermissionWhyIcon = findViewById(R.id.ivPermissionWhyIcon);
+        tvPermissionWhy = findViewById(R.id.tvPermissionWhy);
+        if (btnPermissionAllowAccess != null) {
+            btnPermissionAllowAccess.setOnClickListener(v -> launchAllFilesAccessSettings());
+        }
+        if (btnPermissionWhy != null) {
+            btnPermissionWhy.setOnClickListener(v -> UiHelper.showWhyAllFilesDialog(this, prefs));
+        }
         tvSelectedCount = findViewById(R.id.tvSelectedCount);
         tvCountSummary = findViewById(R.id.tvCountSummary);
         btnBackMain = findViewById(R.id.btnBackMain);
@@ -357,6 +382,9 @@ public class MainActivity extends AppCompatActivity {
         selActionDivider = findViewById(R.id.selActionDivider);
         footerContainer = findViewById(R.id.footerContainer);
         footerNavSpacer = findViewById(R.id.footerNavSpacer);
+        exitToastPill = findViewById(R.id.exitToastPill);
+        exitToastLogoBadge = findViewById(R.id.exitToastLogoBadge);
+        tvExitToastLabel = findViewById(R.id.tvExitToastLabel);
         btnActionSelectAll = findViewById(R.id.btnActionSelectAll);
         btnActionCopy = findViewById(R.id.btnActionCopy);
         btnActionMove = findViewById(R.id.btnActionMove);
@@ -395,22 +423,15 @@ public class MainActivity extends AppCompatActivity {
         settingsTabPanel = findViewById(R.id.settingsTabPanel);
         meIconSettingsBg = findViewById(R.id.meIconSettingsBg);
         meIconVaultBg = findViewById(R.id.meIconVaultBg);
-        meIconThemeBg = findViewById(R.id.meIconThemeBg);
         ivTabSettingsIcon = findViewById(R.id.ivTabSettingsIcon);
         ivTabVaultIcon = findViewById(R.id.ivTabVaultIcon);
-        ivMeThemeIcon = findViewById(R.id.ivMeThemeIcon);
         ivMeChevron1 = findViewById(R.id.ivMeChevron1);
         ivMeChevron2 = findViewById(R.id.ivMeChevron2);
         tvMeSettingsTitle = findViewById(R.id.tvMeSettingsTitle);
         tvMeSettingsSub = findViewById(R.id.tvMeSettingsSub);
         tvMeVaultTitle = findViewById(R.id.tvMeVaultTitle);
         tvMeVaultSub = findViewById(R.id.tvMeVaultSub);
-        tvMeDarkTitle = findViewById(R.id.tvMeDarkTitle);
-        tvMeThemeStatus = findViewById(R.id.tvMeThemeStatus);
         meDiv1 = findViewById(R.id.meDiv1);
-        meDiv2 = findViewById(R.id.meDiv2);
-        rowMeDarkMode = findViewById(R.id.rowMeDarkMode);
-        meDarkModeSwitchHost = findViewById(R.id.meDarkModeSwitchHost);
 
         chipBar = findViewById(R.id.chipBar);
         subFilterBar = findViewById(R.id.subFilterBar);
@@ -453,11 +474,6 @@ public class MainActivity extends AppCompatActivity {
         ivNavSettings = findViewById(R.id.ivNavSettings);
         tvNavVideo = findViewById(R.id.tvNavVideo);
         tvNavSettings = findViewById(R.id.tvNavSettings);
-
-        if (meDarkModeSwitchHost != null) {
-            meDarkModeSwitch = NexaTheme.buildPillSwitch(this, prefs.isDarkMode(), prefs.isDarkMode(), prefs.getAccentColor());
-            meDarkModeSwitchHost.addView(meDarkModeSwitch);
-        }
 
         if (rvPickerFolders != null) {
             rvPickerFolders.setLayoutManager(new LinearLayoutManager(this));
@@ -547,21 +563,6 @@ public class MainActivity extends AppCompatActivity {
         chipContinue.setOnClickListener(v -> toggleChipCategory(7));
         findViewById(R.id.btnTabVault).setOnClickListener(v -> startActivity(new Intent(this, VaultActivity.class)));
         findViewById(R.id.btnTabSettings).setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
-        if (rowMeDarkMode != null) {
-            rowMeDarkMode.setOnClickListener(v -> {
-                boolean nextDark = !prefs.isDarkMode();
-                prefs.setDarkMode(nextDark);
-                lastAppliedDark = nextDark;
-                AppCompatDelegate.setDefaultNightMode(
-                        nextDark ? AppCompatDelegate.MODE_NIGHT_YES : AppCompatDelegate.MODE_NIGHT_NO);
-                if (meDarkModeSwitch != null) {
-                    NexaTheme.updatePillSwitch(meDarkModeSwitch, nextDark, nextDark, prefs.getAccentColor(), true);
-                }
-                applyCustomAccent();
-                applyChromeInsetsAndPalette();
-                Toast.makeText(this, nextDark ? "Dark Mode enabled" : "Light Mode enabled", Toast.LENGTH_SHORT).show();
-            });
-        }
 
         setupMultiSelect();
         fabResumePill.setOnClickListener(v -> resumeLast());
@@ -1013,6 +1014,21 @@ public class MainActivity extends AppCompatActivity {
         if (bottomBar != null) bottomBar.setBackgroundColor(bgPlain);
         if (bottomDivider != null) bottomDivider.setBackgroundColor(lineSubtle);
         if (footerNavSpacer != null) footerNavSpacer.setBackgroundColor(bgPlain);
+        if (exitToastPill != null) {
+            if (dark) {
+                exitToastPill.setBackground(NexaTheme.roundedStrokeShape(0xFF2B2B2E, 0xFF3E3E44, UiHelper.dp(this, 1), UiHelper.dp(this, 12)));
+            } else {
+                exitToastPill.setBackground(NexaTheme.roundedShape(0xFF1F1F22, UiHelper.dp(this, 12)));
+            }
+        }
+        if (exitToastLogoBadge != null) {
+            exitToastLogoBadge.setBackground(NexaTheme.roundedShape(0xFF222222, UiHelper.dp(this, 5)));
+            exitToastLogoBadge.setClipToOutline(true);
+        }
+        if (tvExitToastLabel != null) {
+            tvExitToastLabel.setTextColor(0xFFF5F5F7);
+            tvExitToastLabel.setTypeface(NexaTheme.inter(this, 500));
+        }
         if (selectionActionBar != null) selectionActionBar.setBackgroundColor(elevated);
         if (selActionDivider != null) selActionDivider.setBackgroundColor(lineSubtle);
         if (destinationPickerOverlay != null) destinationPickerOverlay.setBackgroundColor(bgPlain);
@@ -1059,6 +1075,26 @@ public class MainActivity extends AppCompatActivity {
             btnClearSearch.setTextColor(inkPrimary);
         }
 
+        if (ivPermissionFolder != null) {
+            ivPermissionFolder.setImageDrawable(new NexaTheme.FolderPermissionIconDrawable(dark, accent));
+        }
+        if (tvPermissionDesc != null) {
+            tvPermissionDesc.setTextColor(inkPrimary);
+            tvPermissionDesc.setTypeface(NexaTheme.inter(this, 400));
+        }
+        if (btnPermissionAllowAccess != null) {
+            btnPermissionAllowAccess.setBackground(NexaTheme.roundedShape(accent, UiHelper.dp(this, 10)));
+            btnPermissionAllowAccess.setTextColor(Color.WHITE);
+            btnPermissionAllowAccess.setTypeface(NexaTheme.inter(this, 700));
+        }
+        if (ivPermissionWhyIcon != null) {
+            ivPermissionWhyIcon.setImageTintList(ColorStateList.valueOf(accent));
+        }
+        if (tvPermissionWhy != null) {
+            tvPermissionWhy.setTextColor(accent);
+            tvPermissionWhy.setTypeface(NexaTheme.inter(this, 700));
+        }
+
         if (tvAllFoldersDrop != null) {
             tvAllFoldersDrop.setTextColor(inkPrimary);
             tvAllFoldersDrop.setTypeface(NexaTheme.inter(this, 600));
@@ -1093,24 +1129,15 @@ public class MainActivity extends AppCompatActivity {
 
         if (meIconSettingsBg != null) meIconSettingsBg.setBackground(NexaTheme.roundedShape(pillBg, UiHelper.dp(this, 12)));
         if (meIconVaultBg != null) meIconVaultBg.setBackground(NexaTheme.roundedShape(pillBg, UiHelper.dp(this, 12)));
-        if (meIconThemeBg != null) meIconThemeBg.setBackground(NexaTheme.roundedShape(pillBg, UiHelper.dp(this, 12)));
         if (ivTabSettingsIcon != null) ivTabSettingsIcon.setImageTintList(ColorStateList.valueOf(inkPrimary));
         if (ivTabVaultIcon != null) ivTabVaultIcon.setImageTintList(ColorStateList.valueOf(inkPrimary));
-        if (ivMeThemeIcon != null) ivMeThemeIcon.setImageTintList(ColorStateList.valueOf(inkPrimary));
         if (ivMeChevron1 != null) ivMeChevron1.setImageTintList(ColorStateList.valueOf(inkSecondary));
         if (ivMeChevron2 != null) ivMeChevron2.setImageTintList(ColorStateList.valueOf(inkSecondary));
         if (tvMeSettingsTitle != null) { tvMeSettingsTitle.setTextColor(inkPrimary); tvMeSettingsTitle.setTypeface(NexaTheme.inter(this, 600)); }
         if (tvMeVaultTitle != null) { tvMeVaultTitle.setTextColor(inkPrimary); tvMeVaultTitle.setTypeface(NexaTheme.inter(this, 600)); }
-        if (tvMeDarkTitle != null) { tvMeDarkTitle.setTextColor(inkPrimary); tvMeDarkTitle.setTypeface(NexaTheme.inter(this, 600)); }
         if (tvMeSettingsSub != null) tvMeSettingsSub.setTextColor(inkSecondary);
         if (tvMeVaultSub != null) tvMeVaultSub.setTextColor(inkSecondary);
-        if (tvMeThemeStatus != null) {
-            tvMeThemeStatus.setTextColor(inkSecondary);
-            tvMeThemeStatus.setText(dark ? "On • Plain dark surface" : "Off • Plain light surface");
-        }
         if (meDiv1 != null) meDiv1.setBackgroundColor(lineSubtle);
-        if (meDiv2 != null) meDiv2.setBackgroundColor(lineSubtle);
-        if (meDarkModeSwitch != null) NexaTheme.updatePillSwitch(meDarkModeSwitch, dark, dark, accent, false);
 
         if (fabResumePill != null) {
             fabResumePill.setBackground(NexaTheme.roundedShape(accent, UiHelper.dp(this, 16)));
@@ -1184,6 +1211,14 @@ public class MainActivity extends AppCompatActivity {
                 mlp.bottomMargin = targetBottom;
                 mlp.setMarginEnd(targetEnd);
                 fabResumePill.setLayoutParams(mlp);
+            }
+        }
+        if (exitToastPill != null && exitToastPill.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+            ViewGroup.MarginLayoutParams elp = (ViewGroup.MarginLayoutParams) exitToastPill.getLayoutParams();
+            int targetBottom = lastSysInsets.bottom + UiHelper.dp(this, 88);
+            if (elp.bottomMargin != targetBottom) {
+                elp.bottomMargin = targetBottom;
+                exitToastPill.setLayoutParams(elp);
             }
         }
     }
@@ -1404,6 +1439,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override protected void onPause() {
         super.onPause();
+        hideExitToastPillImmediate();
         saveCurrentScrollState();
     }
 
@@ -1529,7 +1565,7 @@ public class MainActivity extends AppCompatActivity {
         boolean themeOrAccentChanged = (lastAppliedDark != prefs.isDarkMode() || lastAppliedAccent != prefs.getAccentIndex());
         lastAppliedDark = prefs.isDarkMode();
         lastAppliedAccent = prefs.getAccentIndex();
-        AppCompatDelegate.setDefaultNightMode(lastAppliedDark ? AppCompatDelegate.MODE_NIGHT_YES : AppCompatDelegate.MODE_NIGHT_NO);
+        AppCompatDelegate.setDefaultNightMode(prefs.getAppCompatNightMode());
         applyCustomAccent();
         if (navMode == 0) {
             updateResumeFabVisibility();
@@ -1538,10 +1574,20 @@ public class MainActivity extends AppCompatActivity {
         if (cacheRevChanged) {
             syncLocalLibraryFromCache();
         }
-        if (hasPerm() && !libraryLoaded && !pendingInitialCacheLoad) {
-            if (navMode == 0) updateLayoutManager();
-            loadVideos(prefs.isInitialScanDone());
-        } else if (!pendingInitialCacheLoad) {
+        if (hasPerm()) {
+            allFilesPromptDismissed = false;
+            dismissAllFilesDialog();
+            updatePermissionUiState();
+            if (!libraryLoaded && !pendingInitialCacheLoad) {
+                if (navMode == 0) renderLocal();
+                loadVideos(prefs.isInitialScanDone());
+                return;
+            }
+        } else if (navMode == 0) {
+            checkPerms();
+            return;
+        }
+        if (!pendingInitialCacheLoad) {
             if (hasPerm() && !cacheRevChanged) {
                 mainHandler.post(() -> {
                     if (!isFinishing() && !isDestroyed() && hasPerm()) loadVideos(true);
@@ -1609,6 +1655,8 @@ public class MainActivity extends AppCompatActivity {
 
     @Override protected void onDestroy() {
         super.onDestroy();
+        hideExitToastPillImmediate();
+        dismissAllFilesDialog();
         mainHandler.removeCallbacks(debouncedMediaRefresh);
         if (mediaObserver != null) {
             try { getContentResolver().unregisterContentObserver(mediaObserver); } catch (Exception ignored) {}
@@ -1631,37 +1679,113 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private boolean hasPerm() {
-        if (Build.VERSION.SDK_INT >= 34) {
-            return ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
-                    || ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED;
-        }
-        if (Build.VERSION.SDK_INT >= 33) {
-            return ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                return Environment.isExternalStorageManager();
+            } catch (Exception ignored) {
+                return false;
+            }
         }
         return ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
     }
 
-    private void checkPerms() {
-        if (!hasPerm()) {
-            String[] perms = Build.VERSION.SDK_INT >= 34
-                    ? new String[]{Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED}
-                    : Build.VERSION.SDK_INT >= 33
-                    ? new String[]{Manifest.permission.READ_MEDIA_VIDEO}
-                    : new String[]{Manifest.permission.READ_EXTERNAL_STORAGE};
+    private void dismissAllFilesDialog() {
+        allFilesDialogShowing = false;
+        if (allFilesDialog != null) {
             try {
-                NexaApp.suppressNextBackgroundLock();
-                ActivityCompat.requestPermissions(this, perms, 101);
+                if (allFilesDialog.isShowing()) allFilesDialog.dismiss();
+            } catch (Exception ignored) {}
+            allFilesDialog = null;
+        }
+    }
+
+    private void launchAllFilesAccessSettings() {
+        if (isFinishing() || isDestroyed()) return;
+        NexaApp.suppressNextBackgroundLock();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                Intent appIntent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+                appIntent.setData(Uri.parse("package:" + getPackageName()));
+                startActivity(appIntent);
+                return;
+            } catch (Exception ignored) {}
+            try {
+                Intent allIntent = new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);
+                startActivity(allIntent);
+                return;
             } catch (Exception e) {
                 NexaApp.clearBackgroundLockSuppression();
+                Toast.makeText(this, "Cannot open All Files Access settings", Toast.LENGTH_SHORT).show();
             }
         } else {
+            try {
+                ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, 101);
+            } catch (Exception e) {
+                NexaApp.clearBackgroundLockSuppression();
+                Toast.makeText(this, "Cannot request storage permission", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    private void updatePermissionUiState() {
+        if (permissionEmptyContainer == null) return;
+        if (hasPerm()) {
+            permissionEmptyContainer.setVisibility(View.GONE);
+            return;
+        }
+        if (navMode != 0) {
+            permissionEmptyContainer.setVisibility(View.GONE);
+            return;
+        }
+        if (chipBar != null) chipBar.setVisibility(View.GONE);
+        if (subFilterBar != null) subFilterBar.setVisibility(View.GONE);
+        if (recyclerView != null) recyclerView.setVisibility(View.GONE);
+        if (emptyContainer != null) emptyContainer.setVisibility(View.GONE);
+        if (fabResumePill != null) fabResumePill.setVisibility(View.GONE);
+        if (scanProgressBar != null) scanProgressBar.setVisibility(View.GONE);
+        permissionEmptyContainer.setVisibility(allFilesPromptDismissed ? View.VISIBLE : View.GONE);
+    }
+
+    private void checkPerms() {
+        if (!hasPerm()) {
+            updatePermissionUiState();
+            if (!allFilesPromptDismissed && !allFilesDialogShowing && !isFinishing() && !isDestroyed()) {
+                allFilesDialogShowing = true;
+                allFilesDialog = UiHelper.showAllFilesAccessDialog(
+                        this,
+                        prefs,
+                        () -> {
+                            allFilesDialogShowing = false;
+                            allFilesDialog = null;
+                            launchAllFilesAccessSettings();
+                        },
+                        () -> {
+                            allFilesDialogShowing = false;
+                            allFilesDialog = null;
+                            allFilesPromptDismissed = true;
+                            updatePermissionUiState();
+                        });
+            }
+        } else {
+            allFilesPromptDismissed = false;
+            dismissAllFilesDialog();
+            updatePermissionUiState();
             loadVideos(prefs.isInitialScanDone());
         }
     }
 
     @Override public void onRequestPermissionsResult(int rc, @NonNull String[] p, @NonNull int[] r) {
         super.onRequestPermissionsResult(rc, p, r);
-        if (hasPerm()) loadVideos(prefs.isInitialScanDone());
+        if (hasPerm()) {
+            allFilesPromptDismissed = false;
+            dismissAllFilesDialog();
+            updatePermissionUiState();
+            if (navMode == 0) renderLocal();
+            loadVideos(prefs.isInitialScanDone());
+        } else {
+            allFilesPromptDismissed = true;
+            updatePermissionUiState();
+        }
     }
 
     private static long computeLibrarySignature(ArrayList<VideoItem> list) {
@@ -1895,9 +2019,14 @@ public class MainActivity extends AppCompatActivity {
         loadSortForCurrentScope();
         settingsTabPanel.setVisibility(View.GONE);
         homeCoordinator.setVisibility(View.VISIBLE);
-        recyclerView.setVisibility(View.VISIBLE);
         applyCustomAccent();
         applyChromeInsetsAndPalette();
+        if (!hasPerm()) {
+            updatePermissionUiState();
+            return;
+        }
+        if (permissionEmptyContainer != null) permissionEmptyContainer.setVisibility(View.GONE);
+        recyclerView.setVisibility(View.VISIBLE);
 
         String destKey = currentDestKey();
         boolean sameDestination = destKey.equals(lastRenderKey);
@@ -2071,6 +2200,7 @@ public class MainActivity extends AppCompatActivity {
         if (destinationPickerOverlay != null) destinationPickerOverlay.setVisibility(View.GONE);
         if (topBar != null) topBar.setVisibility(View.VISIBLE);
         emptyContainer.setVisibility(View.GONE);
+        if (permissionEmptyContainer != null) permissionEmptyContainer.setVisibility(View.GONE);
         fabResumePill.setVisibility(View.GONE);
         btnBackMain.setVisibility(View.GONE);
         tvTopTitle.setVisibility(View.VISIBLE);
@@ -3270,7 +3400,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void updateResumeFabVisibility() {
         if (fabResumePill == null) return;
-        if (navMode != 0 || !prefs.isShowResumeFab()) {
+        if (navMode != 0 || !hasPerm() || !prefs.isShowResumeFab()) {
             fabResumePill.animate().cancel();
             fabResumePill.setVisibility(View.GONE);
             resumeFabHiddenByScroll = false;
@@ -3337,13 +3467,67 @@ public class MainActivity extends AppCompatActivity {
         playList(s, 0, false, true);
     }
 
+    private void showExitToastPill() {
+        if (exitToastPill == null) return;
+        mainHandler.removeCallbacks(hideExitPillRunnable);
+        exitToastPill.animate().cancel();
+        if (exitToastPill.getVisibility() != View.VISIBLE) {
+            exitToastPill.setAlpha(0f);
+            exitToastPill.setTranslationY(UiHelper.dp(this, 10));
+            exitToastPill.setVisibility(View.VISIBLE);
+        }
+        exitToastPill.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(180L)
+                .start();
+        mainHandler.postDelayed(hideExitPillRunnable, EXIT_BACK_WINDOW_MS);
+    }
+
+    private void hideExitToastPill() {
+        if (exitToastPill == null || exitToastPill.getVisibility() != View.VISIBLE) return;
+        mainHandler.removeCallbacks(hideExitPillRunnable);
+        exitToastPill.animate().cancel();
+        exitToastPill.animate()
+                .alpha(0f)
+                .translationY(UiHelper.dp(this, 8))
+                .setDuration(180L)
+                .withEndAction(() -> {
+                    if (exitToastPill != null) {
+                        exitToastPill.setVisibility(View.GONE);
+                        exitToastPill.setTranslationY(0f);
+                    }
+                })
+                .start();
+    }
+
+    private void hideExitToastPillImmediate() {
+        mainHandler.removeCallbacks(hideExitPillRunnable);
+        lastBackPressMs = 0L;
+        if (exitToastPill != null) {
+            exitToastPill.animate().cancel();
+            exitToastPill.setAlpha(0f);
+            exitToastPill.setTranslationY(0f);
+            exitToastPill.setVisibility(View.GONE);
+        }
+    }
+
     @Override public void onBackPressed() {
         if (destinationPickerOverlay != null && destinationPickerOverlay.getVisibility() == View.VISIBLE) {
+            hideExitToastPillImmediate();
             handlePickerBack();
-        } else if (searchDrawerContainer != null && searchDrawerContainer.getVisibility() == View.VISIBLE) closeSearch();
-        else if (isSelectionActive()) clearSelections();
-        else if (navMode == 1) { navMode = 0; renderLocal(); }
-        else if (openFolder != null || category > 0 || filterSpec.isActive()) {
+        } else if (searchDrawerContainer != null && searchDrawerContainer.getVisibility() == View.VISIBLE) {
+            hideExitToastPillImmediate();
+            closeSearch();
+        } else if (isSelectionActive()) {
+            hideExitToastPillImmediate();
+            clearSelections();
+        } else if (navMode == 1) {
+            hideExitToastPillImmediate();
+            navMode = 0;
+            renderLocal();
+        } else if (openFolder != null || category > 0 || filterSpec.isActive()) {
+            hideExitToastPillImmediate();
             if (openFolder != null) {
                 String folderKey = "F:" + openFolder.uniqueKey();
                 scrollStates.remove(folderKey);
@@ -3355,6 +3539,16 @@ public class MainActivity extends AppCompatActivity {
             category = 0;
             filterSpec.reset();
             renderLocal();
-        } else moveTaskToBack(true);
+        } else {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (exitToastPill != null && exitToastPill.getVisibility() == View.VISIBLE
+                    && (now - lastBackPressMs) < EXIT_BACK_WINDOW_MS) {
+                hideExitToastPillImmediate();
+                moveTaskToBack(true);
+            } else {
+                lastBackPressMs = now;
+                showExitToastPill();
+            }
+        }
     }
 }

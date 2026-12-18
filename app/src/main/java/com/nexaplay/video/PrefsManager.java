@@ -2,19 +2,25 @@ package com.nexaplay.video;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import androidx.appcompat.app.AppCompatDelegate;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.Locale;
 import java.util.Set;
 
 public class PrefsManager {
+    private final Context appCtx;
     private final SharedPreferences p;
     private final com.nexaplay.video.data.ZynkMediaRepository repo;
 
     public PrefsManager(Context ctx) {
-        Context appCtx = ctx.getApplicationContext();
+        this.appCtx = ctx.getApplicationContext();
         p = appCtx.getSharedPreferences("nexa_cfg", Context.MODE_PRIVATE);
         repo = com.nexaplay.video.data.ZynkMediaRepository.getInstance(appCtx);
     }
@@ -46,10 +52,50 @@ public class PrefsManager {
             "Rose"
     };
 
-    public boolean isDarkMode() { return p.getBoolean("theme_dark_v3", true); }
-    public void setDarkMode(boolean dark) { p.edit().putBoolean("theme_dark_v3", dark).putInt("theme_mode", dark ? 2 : 1).apply(); }
-    public int getThemeMode() { return isDarkMode() ? 2 : 1; }
-    public void setThemeMode(int v) { setDarkMode(v != 1); }
+    public static final int THEME_ADAPTIVE = 0;
+    public static final int THEME_LIGHT = 1;
+    public static final int THEME_DARK = 2;
+    public static final String[] THEME_NAMES = {
+            "Adaptive (System)",
+            "Light",
+            "Dark"
+    };
+
+    public int getThemeMode() {
+        int m = p.getInt("theme_mode", THEME_ADAPTIVE);
+        if (m < THEME_ADAPTIVE || m > THEME_DARK) return THEME_ADAPTIVE;
+        return m;
+    }
+
+    public void setThemeMode(int mode) {
+        int safe = (mode < THEME_ADAPTIVE || mode > THEME_DARK) ? THEME_ADAPTIVE : mode;
+        SharedPreferences.Editor ed = p.edit().putInt("theme_mode", safe);
+        if (safe == THEME_ADAPTIVE) {
+            ed.remove("theme_dark_v3");
+        } else {
+            ed.putBoolean("theme_dark_v3", safe == THEME_DARK);
+        }
+        ed.apply();
+    }
+
+    public int getAppCompatNightMode() {
+        int mode = getThemeMode();
+        if (mode == THEME_LIGHT) return AppCompatDelegate.MODE_NIGHT_NO;
+        if (mode == THEME_DARK) return AppCompatDelegate.MODE_NIGHT_YES;
+        return AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM;
+    }
+
+    public boolean isDarkMode() {
+        int mode = getThemeMode();
+        if (mode == THEME_LIGHT) return false;
+        if (mode == THEME_DARK) return true;
+        int night = appCtx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return night == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    public void setDarkMode(boolean dark) {
+        setThemeMode(dark ? THEME_DARK : THEME_LIGHT);
+    }
     public int getOrientationMode() { return p.getInt("orient_mode", 0); }
     public int getVolumeSide() { return p.getInt("vol_side", 1); }
     public int getBrightSide() { return p.getInt("bright_side", 0); }
@@ -864,6 +910,39 @@ public class PrefsManager {
     }
 
     public String getLastCrash() { return p.getString("last_crash", "No crashes recorded"); }
+
+    public synchronized void recordPlaybackError(String entry) {
+        if (entry == null || entry.trim().isEmpty()) return;
+        try {
+            String ts = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
+            String line = "[" + ts + "] " + entry.trim();
+            String existing = p.getString("playback_error_log", "");
+            ArrayList<String> lines = new ArrayList<>();
+            lines.add(line);
+            if (existing != null && !existing.isEmpty()) {
+                String[] parts = existing.split("\n");
+                for (int i = 0; i < parts.length && lines.size() < 12; i++) {
+                    String s = parts[i].trim();
+                    if (!s.isEmpty()) lines.add(s);
+                }
+            }
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < lines.size(); i++) {
+                if (i > 0) sb.append('\n');
+                sb.append(lines.get(i));
+            }
+            p.edit().putString("playback_error_log", sb.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    public String getPlaybackErrorLog() {
+        String log = p.getString("playback_error_log", "");
+        return (log == null || log.trim().isEmpty()) ? "No playback errors recorded" : log;
+    }
+
+    public void clearPlaybackErrorLog() {
+        p.edit().remove("playback_error_log").apply();
+    }
 
     public void resetAll() {
         // Reset only Settings preferences back to defaults; preserve Favorites, Playlists,

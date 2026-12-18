@@ -664,6 +664,91 @@
                 android:textSize="15sp"
                 android:textStyle="bold" />
         </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/permissionEmptyContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingStart="32dp"
+            android:paddingEnd="32dp"
+            android:paddingTop="24dp"
+            android:paddingBottom="40dp"
+            android:visibility="gone">
+
+            <ImageView
+                android:id="@+id/ivPermissionFolder"
+                android:layout_width="124dp"
+                android:layout_height="104dp"
+                android:contentDescription="Zynk Player folder access" />
+
+            <TextView
+                android:id="@+id/tvPermissionDesc"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:fontFamily="@font/inter"
+                android:gravity="center"
+                android:lineSpacingMultiplier="1.22"
+                android:text="Zynk Player requires &quot;All file access&quot; permission to discover media and subtitles on your device due to a change in security policy in Android 11 and later versions."
+                android:textColor="@color/nexa_text_primary"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/btnPermissionAllowAccess"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:layout_marginTop="24dp"
+                android:background="@color/nexa_blue"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="@font/inter"
+                android:gravity="center"
+                android:letterSpacing="0.03"
+                android:minWidth="220dp"
+                android:paddingStart="32dp"
+                android:paddingEnd="32dp"
+                android:text="ALLOW ACCESS"
+                android:textColor="@android:color/white"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:id="@+id/btnPermissionWhy"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:minHeight="48dp"
+                android:orientation="horizontal"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp">
+
+                <ImageView
+                    android:id="@+id/ivPermissionWhyIcon"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_info"
+                    app:tint="@color/nexa_blue" />
+
+                <TextView
+                    android:id="@+id/tvPermissionWhy"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:fontFamily="@font/inter"
+                    android:text="Why do we need this?"
+                    android:textColor="@color/nexa_blue"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
     </androidx.coordinatorlayout.widget.CoordinatorLayout>
 
     <!-- ME TAB VIEW (3 Plain Divided Rows: Settings, Private Vault, Dark Mode) -->
@@ -812,71 +897,6 @@
                     android:src="@drawable/ic_chevron_right"
                     app:tint="@color/nexa_text_secondary" />
             </LinearLayout>
-
-            <View
-                android:id="@+id/meDiv2"
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:background="@color/nexa_divider" />
-
-            <!-- #3 Dark Mode Toggle -->
-            <LinearLayout
-                android:id="@+id/rowMeDarkMode"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:background="?attr/selectableItemBackground"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingVertical="16dp">
-
-                <FrameLayout
-                    android:id="@+id/meIconThemeBg"
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:background="@drawable/bg_chip_pill">
-
-                    <ImageView
-                        android:id="@+id/ivMeThemeIcon"
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:layout_gravity="center"
-                        android:contentDescription="@null"
-                        android:src="@drawable/ic_moon"
-                        app:tint="@color/nexa_text_primary" />
-                </FrameLayout>
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="14dp"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:id="@+id/tvMeDarkTitle"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="@font/inter"
-                        android:text="Dark Mode"
-                        android:textColor="@color/nexa_text_primary"
-                        android:textSize="15.5sp" />
-
-                    <TextView
-                        android:id="@+id/tvMeThemeStatus"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:fontFamily="@font/inter"
-                        android:text="On • Plain dark surface"
-                        android:textColor="@color/nexa_text_secondary"
-                        android:textSize="12.5sp" />
-                </LinearLayout>
-
-                <FrameLayout
-                    android:id="@+id/meDarkModeSwitchHost"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content" />
-            </LinearLayout>
         </LinearLayout>
     </ScrollView>
 
@@ -908,6 +928,53 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:visibility="gone" />
+    </LinearLayout>
+
+    <!-- Double-back exit confirmation pill above footer -->
+    <LinearLayout
+        android:id="@+id/exitToastPill"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_alignParentBottom="true"
+        android:layout_centerHorizontal="true"
+        android:layout_marginBottom="88dp"
+        android:alpha="0"
+        android:clickable="false"
+        android:elevation="12dp"
+        android:focusable="false"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="9dp"
+        android:visibility="gone">
+
+        <FrameLayout
+            android:id="@+id/exitToastLogoBadge"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:clipToOutline="true">
+
+            <ImageView
+                android:id="@+id/ivExitToastLogo"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleX="1.65"
+                android:scaleY="1.65"
+                android:src="@drawable/ic_launcher_fg" />
+        </FrameLayout>
+
+        <TextView
+            android:id="@+id/tvExitToastLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="9dp"
+            android:fontFamily="@font/inter"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:text="@string/tap_again_to_exit"
+            android:textColor="#F5F5F7"
+            android:textSize="13.5sp" />
     </LinearLayout>
 
     <LinearLayout

@@ -1,5 +1,6 @@
 package com.nexaplay.video;
 
+import android.content.ContentUris;
 import android.content.Context;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
@@ -10,6 +11,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
+import android.provider.MediaStore;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
@@ -93,7 +96,8 @@ public final class NexaPlaybackEngineHolder {
     @Nullable public java.util.List<SubtitleCueParser.Cue> activeExternalCues;
 
     public boolean activeIsVaultItem = false;
-    @Nullable public android.os.ParcelFileDescriptor activeVaultPfd;
+    @Nullable public ParcelFileDescriptor activeVaultPfd;
+    @Nullable public ParcelFileDescriptor activeContentPfd;
     @Nullable public File tempSubFile;
     @Nullable public File tempAudioFile;
     @Nullable public File tempIntentVideoFile;
@@ -207,19 +211,16 @@ public final class NexaPlaybackEngineHolder {
             audioFxHelper.applyEqualizer(sid, 0, 12f, null);
             return;
         }
-        int bandCount = Math.max(10, MediaPlayer.Equalizer.getBandCount());
+        int bandCount = NexaAudioFxHelper.safeEqBandCount();
         float[] amps;
-        float pre = 12f;
-        if (preset > 0 && preset <= MediaPlayer.Equalizer.getPresetCount()) {
-            MediaPlayer.Equalizer peq = MediaPlayer.Equalizer.createFromPreset(preset - 1);
-            pre = peq.getPreAmp();
-            amps = new float[bandCount];
-            for (int i = 0; i < bandCount; i++) amps[i] = peq.getAmp(i);
+        float[] preOut = {12f};
+        if (preset > 0 && preset <= NexaAudioFxHelper.safeEqPresetCount()) {
+            amps = NexaAudioFxHelper.safeEqPresetBands(preset - 1, bandCount, preOut);
         } else {
             amps = pm.getEqBandAmps(bandCount);
-            pre = pm.getEqPreAmp();
+            preOut[0] = pm.getEqPreAmp();
         }
-        audioFxHelper.applyEqualizer(sid, preset, pre, amps);
+        audioFxHelper.applyEqualizer(sid, preset, preOut[0], amps);
     }
 
     private void handleHeadlessPlaybackEnded() {
@@ -249,7 +250,7 @@ public final class NexaPlaybackEngineHolder {
         }
     }
 
-    public void setActiveVaultPfd(@Nullable android.os.ParcelFileDescriptor pfd) {
+    public void setActiveVaultPfd(@Nullable ParcelFileDescriptor pfd) {
         if (activeVaultPfd != null && activeVaultPfd != pfd) {
             try { activeVaultPfd.close(); } catch (Exception ignored) {}
         }
@@ -260,6 +261,36 @@ public final class NexaPlaybackEngineHolder {
         if (activeVaultPfd != null) {
             try { activeVaultPfd.close(); } catch (Exception ignored) {}
             activeVaultPfd = null;
+        }
+    }
+
+    public void setActiveContentPfd(@Nullable ParcelFileDescriptor pfd) {
+        if (activeContentPfd != null && activeContentPfd != pfd) {
+            try { activeContentPfd.close(); } catch (Exception ignored) {}
+        }
+        activeContentPfd = pfd;
+    }
+
+    public void closeActiveContentPfd() {
+        if (activeContentPfd != null) {
+            try { activeContentPfd.close(); } catch (Exception ignored) {}
+            activeContentPfd = null;
+        }
+    }
+
+    @Nullable
+    public static Uri resolveMediaStoreUri(@Nullable VideoItem item) {
+        if (item == null || item.isVaultItem) return null;
+        if (item.path != null && item.path.startsWith("content://")) {
+            return Uri.parse(item.path);
+        }
+        if (item.id == null || item.id.trim().isEmpty()) return null;
+        try {
+            long mediaId = Long.parseLong(item.id.trim());
+            if (mediaId <= 0L) return null;
+            return ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, mediaId);
+        } catch (NumberFormatException ignored) {
+            return null;
         }
     }
 
@@ -286,6 +317,7 @@ public final class NexaPlaybackEngineHolder {
 
     public void cleanupTempFiles() {
         closeActiveVaultPfd();
+        closeActiveContentPfd();
         if (tempSubFile != null && tempSubFile.exists()) tempSubFile.delete();
         tempSubFile = null;
         if (tempAudioFile != null && tempAudioFile.exists()) tempAudioFile.delete();
@@ -451,6 +483,7 @@ public final class NexaPlaybackEngineHolder {
         if (!isVault && (item.path == null || item.path.isEmpty())) return;
 
         closeActiveVaultPfd();
+        closeActiveContentPfd();
         activeIsVaultItem = isVault;
         String playPath = isVault
                 ? VaultCipherDataSource.buildUri(item.vaultFileName).toString()
@@ -478,7 +511,14 @@ public final class NexaPlaybackEngineHolder {
         try {
             if (activeEngine == ENGINE_EXO && exoPlayer != null) {
                 attachHeadlessExoListener();
-                Uri uri = (isVault || playPath.startsWith("content://")) ? Uri.parse(playPath) : Uri.fromFile(new File(playPath));
+                Uri uri;
+                if (isVault || playPath.startsWith("content://")) {
+                    uri = Uri.parse(playPath);
+                } else {
+                    File rawFile = new File(playPath);
+                    Uri msUri = (!rawFile.exists() || !rawFile.canRead()) ? resolveMediaStoreUri(item) : null;
+                    uri = msUri != null ? msUri : Uri.fromFile(rawFile);
+                }
                 MediaItem mediaItem = new MediaItem.Builder().setUri(uri).build();
                 if (isVault) {
                     VaultManager vm = new VaultManager(context.getApplicationContext());
@@ -497,6 +537,10 @@ public final class NexaPlaybackEngineHolder {
                 updateSessionState(PlaybackState.STATE_PLAYING);
             } else if (activeEngine == ENGINE_VLC && libVLC != null && vlcPlayer != null) {
                 attachHeadlessVlcListener();
+                try {
+                    vlcPlayer.setVolume(0);
+                    vlcPlayer.stop();
+                } catch (Exception ignored) {}
                 if (vlcCurrentMedia != null) {
                     try { vlcCurrentMedia.release(); } catch (Exception ignored) {}
                     vlcCurrentMedia = null;
@@ -504,16 +548,28 @@ public final class NexaPlaybackEngineHolder {
                 Media m;
                 if (isVault) {
                     VaultManager vm = new VaultManager(context.getApplicationContext());
-                    android.os.ParcelFileDescriptor pfd = vm.openSeekableVaultFd(item);
+                    ParcelFileDescriptor pfd = vm.openSeekableVaultFd(item);
                     if (pfd == null) return;
                     setActiveVaultPfd(pfd);
                     m = new Media(libVLC, pfd.getFileDescriptor());
                 } else {
-                    m = playPath.startsWith("content://")
-                            ? new Media(libVLC, Uri.parse(playPath))
-                            : new Media(libVLC, playPath);
-                    if (startPos >= 2000L && !playPath.startsWith("content://")) {
-                        m.addOption(":start-time=" + (startPos / 1000.0));
+                    Uri contentUri = playPath.startsWith("content://") ? Uri.parse(playPath) : null;
+                    if (contentUri == null) {
+                        File rawFile = new File(playPath);
+                        if (!rawFile.exists() || !rawFile.canRead()) {
+                            contentUri = resolveMediaStoreUri(item);
+                        }
+                    }
+                    if (contentUri != null) {
+                        ParcelFileDescriptor pfd = context.getContentResolver().openFileDescriptor(contentUri, "r");
+                        if (pfd == null) return;
+                        setActiveContentPfd(pfd);
+                        m = new Media(libVLC, pfd.getFileDescriptor());
+                    } else {
+                        m = new Media(libVLC, playPath);
+                        if (startPos >= 2000L) {
+                            m.addOption(":start-time=" + (startPos / 1000.0));
+                        }
                     }
                 }
                 vlcCurrentMedia = m;

@@ -33,10 +33,12 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
+import android.util.Log;
 import android.util.Rational;
 import android.util.TypedValue;
 import android.view.GestureDetector;
@@ -193,6 +195,11 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
     private float exoPixelRatio = 1.0f;
     private String activePlayPath = null;
     private String activeKeyPath = null;
+    @Nullable private String lastPlaybackErrorMsg = null;
+    private int lastPlaybackErrorCode = 0;
+    private boolean triedMediaStoreUriFallback = false;
+    private String lastExoSourceType = "file";
+    private String lastVlcSourceType = "file";
     private int modalToken = 0, lastTopInset = 0, lastBottomInset = 0, lastLeftInset = 0, lastRightInset = 0;
     private long pendingResumeMs = 0, audioDelayMs = 0, subDelayMs = 0, totalLen = 0;
     private long sleepDeadlineElapsedMs = 0L;
@@ -911,8 +918,34 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
 
             @Override public void onPlayerError(@NonNull PlaybackException error) {
                 if (activeEngine != ENGINE_EXO || isFinishing() || isDestroyed()) return;
+                String codeName = error.getErrorCodeName();
+                String detail = error.getMessage();
+                String name = safeMediaLabel(activeKeyPath != null ? activeKeyPath : activePlayPath);
+                String logLine = "EXO [" + codeName + "] src=" + lastExoSourceType + " file=" + name
+                        + (detail != null && !detail.isEmpty() ? " msg=" + detail : "");
+                Log.e("ZynkPlayer", logLine, error);
+                if (prefs != null) prefs.recordPlaybackError(logLine);
+                lastPlaybackErrorCode = error.errorCode;
+                lastPlaybackErrorMsg = classifyExoErrorMessage(error.errorCode, detail);
+
+                VideoItem cur = getCurrentItem();
+                if (!triedMediaStoreUriFallback && cur != null && !cur.isVaultItem
+                        && activePlayPath != null && !activePlayPath.startsWith("content://")) {
+                    Uri msUri = NexaPlaybackEngineHolder.resolveMediaStoreUri(cur);
+                    if (msUri != null) {
+                        triedMediaStoreUriFallback = true;
+                        long pos = getCurrentPositionMs();
+                        if (pos <= 0L && !pendingResumeApplied && pendingResumeMs > 0L) pos = pendingResumeMs;
+                        RestoreContext ctx = captureCurrentRestoreContext(pos, !isPausedByUser && !isEnded, MediaProbeHelper.DECODER_HW);
+                        startExoMediaInternal(msUri.toString(), resolveKeyPath(cur), cur, currentProbe, ++playbackSeq, lastPreloadedSubs, ctx);
+                        return;
+                    }
+                }
+
                 if (!triggerNextDecoderFallback("exo_error")) {
-                    Toast.makeText(PlayerActivity.this, "Playback error — format not supported", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(PlayerActivity.this,
+                            lastPlaybackErrorMsg != null ? lastPlaybackErrorMsg : "Playback error — cannot play this video",
+                            Toast.LENGTH_SHORT).show();
                 }
             }
         };
@@ -1110,18 +1143,16 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
             audioFxHelper.applyEqualizer(sid, 0, 12f, null);
             return;
         }
-        int bandCount = Math.max(10, MediaPlayer.Equalizer.getBandCount());
-        float[] amps = new float[bandCount];
-        float pre = 12f;
-        if (preset > 0 && preset <= MediaPlayer.Equalizer.getPresetCount()) {
-            MediaPlayer.Equalizer peq = MediaPlayer.Equalizer.createFromPreset(preset - 1);
-            pre = peq.getPreAmp();
-            for (int i = 0; i < bandCount; i++) amps[i] = peq.getAmp(i);
+        int bandCount = NexaAudioFxHelper.safeEqBandCount();
+        float[] amps;
+        float[] preOut = {12f};
+        if (preset > 0 && preset <= NexaAudioFxHelper.safeEqPresetCount()) {
+            amps = NexaAudioFxHelper.safeEqPresetBands(preset - 1, bandCount, preOut);
         } else {
             amps = prefs.getEqBandAmps(bandCount);
-            pre = prefs.getEqPreAmp();
+            preOut[0] = prefs.getEqPreAmp();
         }
-        audioFxHelper.applyEqualizer(sid, preset, pre, amps);
+        audioFxHelper.applyEqualizer(sid, preset, preOut[0], amps);
     }
 
     private void switchToEngine(int targetEngine) {
@@ -1874,32 +1905,32 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
 
     private void applyVlcBoostAndEqualizer() {
         if (mMediaPlayer == null) return;
-        int preset = prefs.getEqPresetIndex();
-        eqPresetIndex = preset;
-        int bandCount = Math.max(10, MediaPlayer.Equalizer.getBandCount());
-        if (volumeBoost <= 100 && preset == 0) {
-            mMediaPlayer.setEqualizer(null);
-            return;
-        }
-        float boostNorm = Math.max(0f, Math.min(1f, (volumeBoost - 100) / 100f));
-        MediaPlayer.Equalizer eq = MediaPlayer.Equalizer.create();
-        float basePre = 12f;
-        float[] baseAmps = new float[bandCount];
-        if (preset > 0 && preset <= MediaPlayer.Equalizer.getPresetCount()) {
-            MediaPlayer.Equalizer peq = MediaPlayer.Equalizer.createFromPreset(preset - 1);
-            basePre = peq.getPreAmp();
-            for (int i = 0; i < bandCount; i++) baseAmps[i] = peq.getAmp(i);
-        } else if (preset < 0) {
-            basePre = prefs.getEqPreAmp();
-            float[] saved = prefs.getEqBandAmps(bandCount);
-            System.arraycopy(saved, 0, baseAmps, 0, Math.min(bandCount, saved.length));
-        }
-        eq.setPreAmp(Math.min(20f, basePre + boostNorm * 8f));
-        float extraGain = boostNorm * 4.5f;
-        for (int i = 0; i < bandCount; i++) {
-            eq.setAmp(i, Math.max(-20f, Math.min(20f, baseAmps[i] + extraGain)));
-        }
-        mMediaPlayer.setEqualizer(eq);
+        try {
+            int preset = prefs.getEqPresetIndex();
+            eqPresetIndex = preset;
+            int bandCount = NexaAudioFxHelper.safeEqBandCount();
+            if (volumeBoost <= 100 && preset == 0) {
+                mMediaPlayer.setEqualizer(null);
+                return;
+            }
+            float boostNorm = Math.max(0f, Math.min(1f, (volumeBoost - 100) / 100f));
+            MediaPlayer.Equalizer eq = MediaPlayer.Equalizer.create();
+            float[] basePreOut = {12f};
+            float[] baseAmps = new float[bandCount];
+            if (preset > 0 && preset <= NexaAudioFxHelper.safeEqPresetCount()) {
+                baseAmps = NexaAudioFxHelper.safeEqPresetBands(preset - 1, bandCount, basePreOut);
+            } else if (preset < 0) {
+                basePreOut[0] = prefs.getEqPreAmp();
+                float[] saved = prefs.getEqBandAmps(bandCount);
+                System.arraycopy(saved, 0, baseAmps, 0, Math.min(bandCount, saved.length));
+            }
+            eq.setPreAmp(Math.min(20f, basePreOut[0] + boostNorm * 8f));
+            float extraGain = boostNorm * 4.5f;
+            for (int i = 0; i < bandCount; i++) {
+                eq.setAmp(i, Math.max(-20f, Math.min(20f, baseAmps[i] + extraGain)));
+            }
+            mMediaPlayer.setEqualizer(eq);
+        } catch (UnsatisfiedLinkError | Exception ignored) {}
     }
 
     private void applyInitialLaunchOrientation(@Nullable Intent intent) {
@@ -2460,6 +2491,11 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
         voutReceived = false;
         fallbackAttempted = false;
         exoBufferingWatchdogExtended = false;
+        lastPlaybackErrorMsg = null;
+        lastPlaybackErrorCode = 0;
+        triedMediaStoreUriFallback = false;
+        lastExoSourceType = "file";
+        lastVlcSourceType = "file";
         activeEngineSlot = MediaProbeHelper.SLOT_EXO_HW;
         triedDecoderSlotsMask = 0;
         autoLangApplied = false;
@@ -2912,9 +2948,32 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
         hasStartedPlayback = true;
         applyExoPreferredLanguages();
 
+        NexaPlaybackEngineHolder.get().closeActiveContentPfd();
         boolean isVaultStream = playPath.startsWith(VaultCipherDataSource.SCHEME + "://");
-        Uri mediaUri = (isVaultStream || playPath.startsWith("content://"))
-                ? Uri.parse(playPath) : Uri.fromFile(new File(playPath));
+        Uri mediaUri;
+        if (isVaultStream) {
+            lastExoSourceType = "vault_stream";
+            mediaUri = Uri.parse(playPath);
+        } else if (playPath.startsWith("content://")) {
+            lastExoSourceType = "content_uri";
+            mediaUri = Uri.parse(playPath);
+        } else {
+            File rawFile = new File(playPath);
+            if (!rawFile.exists() || !rawFile.canRead()) {
+                Uri msUri = NexaPlaybackEngineHolder.resolveMediaStoreUri(item);
+                if (msUri != null) {
+                    triedMediaStoreUriFallback = true;
+                    lastExoSourceType = "content_uri";
+                    mediaUri = msUri;
+                } else {
+                    lastExoSourceType = "missing_file";
+                    mediaUri = Uri.fromFile(rawFile);
+                }
+            } else {
+                lastExoSourceType = "file";
+                mediaUri = Uri.fromFile(rawFile);
+            }
+        }
         MediaItem mediaItem = new MediaItem.Builder().setUri(mediaUri).build();
         long initStartPos = (resumeSeekPending && pendingResumeMs > 0L) ? pendingResumeMs : 0L;
         if (initStartPos > 0L) {
@@ -2954,7 +3013,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
         if (!isPausedByUser && !pendingPausedFrameRefresh) {
             if (!isCurrentMediaAudioOnly()) {
                 handler.removeCallbacks(hwFallbackWatchdogRun);
-                handler.postDelayed(hwFallbackWatchdogRun, 2200L);
+                handler.postDelayed(hwFallbackWatchdogRun, 4500L);
             }
             handler.removeCallbacks(audioFallbackWatchdogRun);
             handler.postDelayed(audioFallbackWatchdogRun, 2400L);
@@ -3025,9 +3084,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
                 if (subtitleOverlay != null) subtitleOverlay.setSubtitleText("");
             }
 
-            if (hasStartedPlayback && mMediaPlayer.isPlaying()) {
-                try { mMediaPlayer.setVolume(0); mMediaPlayer.stop(); } catch (Exception ignored) {}
-            }
+            try { mMediaPlayer.setVolume(0); mMediaPlayer.stop(); } catch (Exception ignored) {}
             hasStartedPlayback = true;
             if (mCurrentMedia != null) {
                 try { mCurrentMedia.release(); } catch (Exception ignored) {}
@@ -3037,23 +3094,56 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
                 mMediaPlayer.attachViews(mVideoLayout, null, true, true);
             }
 
+            NexaPlaybackEngineHolder.get().closeActiveContentPfd();
             boolean isVaultStream = playPath.startsWith(VaultCipherDataSource.SCHEME + "://");
+            boolean usedContentFd = false;
             Media media;
             if (isVaultStream && item != null && item.isVaultItem) {
+                lastVlcSourceType = "vault_fd";
                 NexaPlaybackEngineHolder.get().closeActiveVaultPfd();
-                android.os.ParcelFileDescriptor pfd = vaultManager.openSeekableVaultFd(item);
+                ParcelFileDescriptor pfd = vaultManager.openSeekableVaultFd(item);
                 if (pfd == null) {
+                    lastPlaybackErrorMsg = "Cannot decrypt private video";
+                    recordVlcDiagnostic("vault_pipe_failed", lastVlcSourceType, null);
                     if (!triggerNextDecoderFallback("vault_pipe_failed")) {
-                        Toast.makeText(this, "Cannot decrypt private video", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, lastPlaybackErrorMsg, Toast.LENGTH_SHORT).show();
                     }
                     return;
                 }
                 NexaPlaybackEngineHolder.get().setActiveVaultPfd(pfd);
                 media = new Media(mLibVLC, pfd.getFileDescriptor());
             } else {
-                media = playPath.startsWith("content://")
-                        ? new Media(mLibVLC, Uri.parse(playPath))
-                        : new Media(mLibVLC, playPath);
+                Uri contentUri = playPath.startsWith("content://") ? Uri.parse(playPath) : null;
+                if (contentUri == null) {
+                    File rawFile = new File(playPath);
+                    if (!rawFile.exists() || !rawFile.canRead()) {
+                        contentUri = NexaPlaybackEngineHolder.resolveMediaStoreUri(item);
+                        if (contentUri == null) {
+                            lastVlcSourceType = "missing_file";
+                        }
+                    }
+                }
+                if (contentUri != null) {
+                    ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(contentUri, "r");
+                    if (pfd == null) {
+                        lastVlcSourceType = "content_fd";
+                        lastPlaybackErrorMsg = "Cannot read video from storage";
+                        recordVlcDiagnostic("open_fd_null", lastVlcSourceType, null);
+                        if (!triggerNextDecoderFallback("vlc_fd_null")) {
+                            Toast.makeText(this, lastPlaybackErrorMsg, Toast.LENGTH_SHORT).show();
+                        }
+                        return;
+                    }
+                    usedContentFd = true;
+                    lastVlcSourceType = "content_fd";
+                    NexaPlaybackEngineHolder.get().setActiveContentPfd(pfd);
+                    media = new Media(mLibVLC, pfd.getFileDescriptor());
+                } else {
+                    if (!"missing_file".equals(lastVlcSourceType)) {
+                        lastVlcSourceType = "file";
+                    }
+                    media = new Media(mLibVLC, playPath);
+                }
             }
             media.addOption(":file-caching=250");
             media.addOption(":network-caching=600");
@@ -3085,7 +3175,7 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
                 startOverAvailable = resumeSeekPending;
             }
             if (resumeSeekPending && pendingResumeMs >= 2000L && playPath != null
-                    && !playPath.startsWith("content://") && !isVaultStream) {
+                    && !usedContentFd && !playPath.startsWith("content://") && !isVaultStream) {
                 media.addOption(":start-time=" + String.format(Locale.US, "%.3f", pendingResumeMs / 1000.0));
             }
 
@@ -3154,8 +3244,16 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
                 showStartOverPillIfNeeded();
             }
         } catch (Exception e) {
+            recordVlcDiagnostic("vlc_open_error", lastVlcSourceType, e);
+            if (e instanceof SecurityException) {
+                lastPlaybackErrorMsg = "Storage permission denied for this video";
+            } else if (e instanceof java.io.FileNotFoundException) {
+                lastPlaybackErrorMsg = "File not found or was moved";
+            }
             if (!triggerNextDecoderFallback("vlc_open_error")) {
-                Toast.makeText(this, "Cannot open media", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this,
+                        lastPlaybackErrorMsg != null ? lastPlaybackErrorMsg : "Cannot open media",
+                        Toast.LENGTH_SHORT).show();
             }
         }
     }
@@ -3217,9 +3315,10 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
                 }
                 if (!hasVideoTrack) return;
             }
-            if (exoPlayer.getPlaybackState() == Player.STATE_BUFFERING && !exoBufferingWatchdogExtended) {
+            int st = exoPlayer.getPlaybackState();
+            if ((st == Player.STATE_BUFFERING || st == Player.STATE_IDLE) && !exoBufferingWatchdogExtended) {
                 exoBufferingWatchdogExtended = true;
-                handler.postDelayed(hwFallbackWatchdogRun, 1500L);
+                handler.postDelayed(hwFallbackWatchdogRun, 1800L);
                 return;
             }
             triggerNextDecoderFallback("exo_no_vout");
@@ -3359,11 +3458,75 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
                 }
             } else if (ev.type == MediaPlayer.Event.EncounteredError) {
                 handler.removeCallbacks(hwFallbackWatchdogRun);
+                recordVlcDiagnostic("EncounteredError", lastVlcSourceType, null);
                 if (!triggerNextDecoderFallback("vlc_error")) {
-                    Toast.makeText(this, "Playback error — format not supported", Toast.LENGTH_SHORT).show();
+                    String errMsg = lastPlaybackErrorMsg != null
+                            ? lastPlaybackErrorMsg
+                            : classifyVlcErrorMessage(lastVlcSourceType);
+                    Toast.makeText(this, errMsg, Toast.LENGTH_SHORT).show();
                 }
             }
         }));
+    }
+
+    private void recordVlcDiagnostic(String event, String sourceType, @Nullable Throwable err) {
+        String slot = MediaProbeHelper.slotLabel(activeEngineSlot);
+        String name = safeMediaLabel(activeKeyPath != null ? activeKeyPath : activePlayPath);
+        String msg = "VLC [" + event + "] slot=" + slot + " src=" + sourceType + " file=" + name
+                + (err != null && err.getMessage() != null ? " msg=" + err.getMessage() : "");
+        Log.e("ZynkPlayer", msg, err);
+        if (prefs != null) prefs.recordPlaybackError(msg);
+    }
+
+    static String safeMediaLabel(@Nullable String pathOrUri) {
+        if (pathOrUri == null || pathOrUri.isEmpty()) return "unknown";
+        int slash = pathOrUri.lastIndexOf('/');
+        return (slash >= 0 && slash + 1 < pathOrUri.length()) ? pathOrUri.substring(slash + 1) : pathOrUri;
+    }
+
+    static String classifyExoErrorMessage(int errorCode, @Nullable String detail) {
+        if (errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND) {
+            return "File not found or was moved";
+        }
+        if (errorCode == PlaybackException.ERROR_CODE_IO_NO_PERMISSION) {
+            return "Storage permission denied for this video";
+        }
+        if (errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+                || errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE) {
+            return "Cannot read video file";
+        }
+        if (errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
+                || errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED
+                || errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED) {
+            return "Video format or codec not supported";
+        }
+        if (errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+                || errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED) {
+            return "Decoder failed on this device";
+        }
+        if (detail != null) {
+            String low = detail.toLowerCase(Locale.US);
+            if (low.contains("enoent") || low.contains("no such file")) {
+                return "File not found or was moved";
+            }
+            if (low.contains("eacces") || low.contains("permission")) {
+                return "Storage permission denied for this video";
+            }
+        }
+        return "Playback error — cannot play this video";
+    }
+
+    static String classifyVlcErrorMessage(@Nullable String sourceType) {
+        if ("vault_fd".equals(sourceType)) {
+            return "Cannot decrypt or play private video";
+        }
+        if ("content_fd".equals(sourceType)) {
+            return "Cannot read video from storage";
+        }
+        if ("missing_file".equals(sourceType)) {
+            return "File not found or cannot be read";
+        }
+        return "Playback error — format not supported";
     }
 
     private void applyVlcPreferredLanguages() {
@@ -5207,9 +5370,11 @@ public class PlayerActivity extends AppCompatActivity implements PlayerOverlayHe
     }
     @Override public void onShuffleQueueClicked() {
         if (PlaylistHolder.currentList != null && PlaylistHolder.currentList.size() > 1) {
-            VideoItem cur = PlaylistHolder.currentList.get(PlaylistHolder.currentIndex);
+            int curIdx = Math.max(0, Math.min(PlaylistHolder.currentIndex, PlaylistHolder.currentList.size() - 1));
+            VideoItem cur = PlaylistHolder.currentList.get(curIdx);
             Collections.shuffle(PlaylistHolder.currentList);
-            PlaylistHolder.currentIndex = Math.max(0, PlaylistHolder.currentList.indexOf(cur));
+            int nextIdx = cur != null ? PlaylistHolder.currentList.indexOf(cur) : 0;
+            PlaylistHolder.currentIndex = Math.max(0, nextIdx);
             showHud("Queue Shuffled");
         }
     }

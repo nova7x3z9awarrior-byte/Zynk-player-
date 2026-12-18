@@ -417,20 +417,33 @@ final class UiHelper {
             w.setDimAmount(dimAmount);
         }
         if (!compactPlayer) {
+            Context ctx = bs.getContext();
+            boolean dark = isDark(ctx);
+            int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
+            int screenH = ctx.getResources().getDisplayMetrics().heightPixels;
+            boolean landscape = screenW > screenH;
+            int sheetColor = NexaTheme.surfaceElevated(dark);
+
             WindowCompat.setDecorFitsSystemWindows(w, false);
-            w.setNavigationBarColor(Color.TRANSPARENT);
+            w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            w.setNavigationBarColor(landscape ? Color.TRANSPARENT : sheetColor);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 w.setNavigationBarContrastEnforced(false);
             }
             WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(w, w.getDecorView());
             if (controller != null) {
-                boolean dark = isDark(bs.getContext());
                 controller.setAppearanceLightNavigationBars(!dark);
             }
             View container = bs.findViewById(com.google.android.material.R.id.container);
-            if (container != null) container.setFitsSystemWindows(false);
+            if (container != null) {
+                container.setFitsSystemWindows(false);
+                container.setPadding(container.getPaddingLeft(), container.getPaddingTop(), container.getPaddingRight(), 0);
+            }
             View coordinator = bs.findViewById(com.google.android.material.R.id.coordinator);
-            if (coordinator != null) coordinator.setFitsSystemWindows(false);
+            if (coordinator != null) {
+                coordinator.setFitsSystemWindows(false);
+                coordinator.setPadding(coordinator.getPaddingLeft(), coordinator.getPaddingTop(), coordinator.getPaddingRight(), 0);
+            }
         }
     }
 
@@ -441,10 +454,8 @@ final class UiHelper {
             sheet.setBackgroundColor(Color.TRANSPARENT);
             sheet.setClipToOutline(false);
         } else {
-            sheet.setBackgroundResource(R.drawable.bg_sheet_dark);
-            if (!dark) {
-                sheet.setBackground(NexaTheme.topSheetShape(NexaTheme.surfaceElevated(false), dp(ctx, 26)));
-            }
+            int sheetColor = NexaTheme.surfaceElevated(dark);
+            sheet.setBackground(NexaTheme.topSheetShape(sheetColor, dp(ctx, 26)));
             sheet.setClipToOutline(true);
         }
         NexaTheme.applyFontRecursive(sheet, ctx, 400);
@@ -763,6 +774,176 @@ final class UiHelper {
             w.setDimAmount(0.56f);
             int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
             int maxW = Math.min(Math.round(screenW * 0.84f), dp(ctx, 340));
+            w.setLayout(maxW, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        return dlg;
+    }
+
+    static AlertDialog showAllFilesAccessDialog(
+            Activity act,
+            @Nullable PrefsManager prefs,
+            @Nullable Runnable onOpenSettings,
+            @Nullable Runnable onNotNow) {
+        PrefsManager safePrefs = prefs != null ? prefs : new PrefsManager(act);
+        boolean dark = safePrefs.isDarkMode();
+        int accentColor = safePrefs.getAccentColor();
+        int inkSecondary = NexaTheme.inkSecondary(dark);
+
+        LinearLayout root = new LinearLayout(act);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER_HORIZONTAL);
+        root.setPadding(dp(act, 24), dp(act, 28), dp(act, 24), dp(act, 20));
+
+        ImageView ivFolder = new ImageView(act);
+        ivFolder.setImageDrawable(new NexaTheme.FolderPermissionIconDrawable(dark, accentColor));
+        ivFolder.setContentDescription("Zynk Player folder access");
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(act, 114), dp(act, 96));
+        ilp.bottomMargin = dp(act, 14);
+        root.addView(ivFolder, ilp);
+
+        TextView tvMsg = new TextView(act);
+        tvMsg.setText("To play video, audio & subtitle, we need access to all files on your device.");
+        tvMsg.setTextColor(inkSecondary);
+        tvMsg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        tvMsg.setTypeface(NexaTheme.inter(act, 500));
+        tvMsg.setGravity(Gravity.CENTER);
+        tvMsg.setLineSpacing(dp(act, 3f), 1.18f);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.bottomMargin = dp(act, 22);
+        root.addView(tvMsg, mlp);
+
+        AlertDialog dlg = dialogBuilder(act)
+                .setView(root)
+                .setCancelable(true)
+                .create();
+        dlg.setCanceledOnTouchOutside(false);
+
+        final boolean[] handled = {false};
+
+        TextView btnOpen = new TextView(act);
+        btnOpen.setId(android.R.id.button1);
+        btnOpen.setText("OPEN SETTINGS");
+        btnOpen.setTextColor(0xFFFFFFFF);
+        btnOpen.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        btnOpen.setTypeface(NexaTheme.inter(act, 700));
+        btnOpen.setGravity(Gravity.CENTER);
+        btnOpen.setSingleLine(true);
+        btnOpen.setLetterSpacing(0.03f);
+        btnOpen.setMinimumHeight(dp(act, 48));
+        btnOpen.setBackground(NexaTheme.roundedShape(accentColor, dp(act, 10)));
+        btnOpen.setOnClickListener(v -> {
+            handled[0] = true;
+            dlg.dismiss();
+            if (onOpenSettings != null) onOpenSettings.run();
+        });
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 48));
+        root.addView(btnOpen, blp);
+
+        TextView btnNotNow = new TextView(act);
+        btnNotNow.setId(android.R.id.button2);
+        btnNotNow.setText("NOT NOW");
+        btnNotNow.setTextColor(accentColor);
+        btnNotNow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        btnNotNow.setTypeface(NexaTheme.inter(act, 700));
+        btnNotNow.setGravity(Gravity.CENTER);
+        btnNotNow.setSingleLine(true);
+        btnNotNow.setLetterSpacing(0.03f);
+        btnNotNow.setMinimumHeight(dp(act, 48));
+        btnNotNow.setOnClickListener(v -> {
+            handled[0] = true;
+            dlg.dismiss();
+            if (onNotNow != null) onNotNow.run();
+        });
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 48));
+        nlp.topMargin = dp(act, 8);
+        root.addView(btnNotNow, nlp);
+
+        dlg.setOnCancelListener(d -> {
+            if (!handled[0]) {
+                handled[0] = true;
+                if (onNotNow != null) onNotNow.run();
+            }
+        });
+
+        dlg.show();
+        Window w = dlg.getWindow();
+        if (w != null) {
+            // Borderless card surface matching app theme without any outer stroke
+            w.setBackgroundDrawable(NexaTheme.roundedShape(NexaTheme.surfaceElevated(dark), dp(act, 24)));
+            w.setGravity(Gravity.CENTER);
+            w.setDimAmount(0.62f);
+            int screenW = act.getResources().getDisplayMetrics().widthPixels;
+            int maxW = Math.min(Math.round(screenW * 0.84f), dp(act, 360));
+            w.setLayout(maxW, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        return dlg;
+    }
+
+    static AlertDialog showWhyAllFilesDialog(Activity act, @Nullable PrefsManager prefs) {
+        PrefsManager safePrefs = prefs != null ? prefs : new PrefsManager(act);
+        boolean dark = safePrefs.isDarkMode();
+        int accentColor = safePrefs.getAccentColor();
+        int inkPrimary = NexaTheme.inkPrimary(dark);
+        int inkSecondary = NexaTheme.inkSecondary(dark);
+
+        LinearLayout root = new LinearLayout(act);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(act, 22), dp(act, 22), dp(act, 22), dp(act, 18));
+
+        TextView tvTitle = new TextView(act);
+        tvTitle.setText("Why Zynk Player needs access");
+        tvTitle.setTextColor(inkPrimary);
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+        tvTitle.setTypeface(NexaTheme.inter(act, 700));
+        root.addView(tvTitle);
+
+        TextView tvMsg = new TextView(act);
+        tvMsg.setText("Starting with Android 11, system restrictions hide local folders and non-media files from standard video apps.\n\n"
+                + "All file access lets Zynk Player:\n"
+                + "• Discover all your videos and folders offline\n"
+                + "• Automatically load companion subtitle files (.srt, .vtt, .ass, .ssa)\n"
+                + "• Rename, move, delete, and lock videos in Private Vault\n\n"
+                + "Zynk Player works 100% offline and never uploads your files.");
+        tvMsg.setTextColor(inkSecondary);
+        tvMsg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        tvMsg.setTypeface(NexaTheme.inter(act, 400));
+        tvMsg.setLineSpacing(dp(act, 2.5f), 1.2f);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.topMargin = dp(act, 12);
+        root.addView(tvMsg, mlp);
+
+        AlertDialog dlg = dialogBuilder(act)
+                .setView(root)
+                .setCancelable(true)
+                .create();
+
+        TextView btnOk = new TextView(act);
+        btnOk.setId(android.R.id.button1);
+        btnOk.setText("GOT IT");
+        btnOk.setTextColor(0xFFFFFFFF);
+        btnOk.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        btnOk.setTypeface(NexaTheme.inter(act, 700));
+        btnOk.setGravity(Gravity.CENTER);
+        btnOk.setMinimumHeight(dp(act, 48));
+        btnOk.setBackground(NexaTheme.roundedShape(accentColor, dp(act, 10)));
+        btnOk.setOnClickListener(v -> dlg.dismiss());
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 48));
+        blp.topMargin = dp(act, 18);
+        root.addView(btnOk, blp);
+
+        dlg.show();
+        Window w = dlg.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(NexaTheme.roundedShape(NexaTheme.surfaceElevated(dark), dp(act, 24)));
+            w.setGravity(Gravity.CENTER);
+            w.setDimAmount(0.58f);
+            int screenW = act.getResources().getDisplayMetrics().widthPixels;
+            int maxW = Math.min(Math.round(screenW * 0.84f), dp(act, 360));
             w.setLayout(maxW, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
         return dlg;

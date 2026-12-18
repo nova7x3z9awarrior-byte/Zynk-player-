@@ -302,4 +302,113 @@ final class NexaTheme {
         @Override public int getIntrinsicWidth() { return 46; }
         @Override public int getIntrinsicHeight() { return 40; }
     }
+
+    /**
+     * Scaled Zynk Player folder graphic with a centered lock emblem and subtle accents
+     * for the All Files Access popup and empty permission screen.
+     */
+    static final class FolderPermissionIconDrawable extends Drawable {
+        private final FolderIconDrawable baseFolder;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF lockBody = new RectF();
+        private final RectF shackleRect = new RectF();
+        private final Rect folderBounds = new Rect();
+        private final Path sparklePath = new Path();
+        private final boolean dark;
+        private final int accentColor;
+
+        FolderPermissionIconDrawable(boolean dark, int accentColor) {
+            this.dark = dark;
+            this.accentColor = accentColor;
+            this.baseFolder = new FolderIconDrawable(dark, true, accentColor);
+        }
+
+        @Override
+        public void draw(@NonNull Canvas canvas) {
+            Rect b = getBounds();
+            if (b.isEmpty()) return;
+            float sx = b.width() / 120f;
+            float sy = b.height() / 100f;
+            float s = Math.min(sx, sy);
+            float ox = b.left + (b.width() - 120f * s) / 2f;
+            float oy = b.top + (b.height() - 100f * s) / 2f;
+
+            canvas.save();
+            canvas.translate(ox, oy);
+            canvas.scale(s, s);
+
+            // Subtle decorative accents around Zynk folder
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(1.6f);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setColor(dark ? 0x33FFFFFF : 0x260F172A);
+            canvas.drawLine(14f, 12f, 20f, 26f, paint);
+            canvas.drawLine(98f, 14f, 92f, 26f, paint);
+            canvas.drawLine(104f, 18f, 99f, 28f, paint);
+
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(1.5f);
+            paint.setColor(accentColor);
+            canvas.drawCircle(60f, 10f, 2.8f, paint);
+
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(accentColor);
+            canvas.drawCircle(18f, 70f, 4.2f, paint);
+
+            // Tiny sparkle star at top-right
+            sparklePath.reset();
+            sparklePath.moveTo(101f, 34f);
+            sparklePath.lineTo(102.6f, 38.4f);
+            sparklePath.lineTo(107f, 40f);
+            sparklePath.lineTo(102.6f, 41.6f);
+            sparklePath.lineTo(101f, 46f);
+            sparklePath.lineTo(99.4f, 41.6f);
+            sparklePath.lineTo(95f, 40f);
+            sparklePath.lineTo(99.4f, 38.4f);
+            sparklePath.close();
+            paint.setColor(accentColor);
+            canvas.drawPath(sparklePath, paint);
+
+            // Zynk Player's own folder icon centered
+            folderBounds.set(22, 22, 98, 88);
+            baseFolder.setBounds(folderBounds);
+            baseFolder.draw(canvas);
+
+            // Lock badge centered on the folder front card
+            float cx = 60f;
+            float cy = 62f;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(dark ? 0xCC12141A : 0xEBFFFFFF);
+            canvas.drawCircle(cx, cy, 13.5f, paint);
+
+            // Lock shackle
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2.4f);
+            paint.setColor(accentColor);
+            shackleRect.set(cx - 4.4f, cy - 9.2f, cx + 4.4f, cy + 0.4f);
+            canvas.drawArc(shackleRect, 180f, 180f, false, paint);
+
+            // Lock body
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(accentColor);
+            lockBody.set(cx - 6.8f, cy - 2.6f, cx + 6.8f, cy + 7.6f);
+            canvas.drawRoundRect(lockBody, 2.4f, 2.4f, paint);
+
+            // Keyhole
+            paint.setColor(dark ? 0xFF12141A : 0xFFFFFFFF);
+            canvas.drawCircle(cx, cy + 1.8f, 1.5f, paint);
+            canvas.drawRect(cx - 0.8f, cy + 2.2f, cx + 0.8f, cy + 5.1f, paint);
+
+            canvas.restore();
+        }
+
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); baseFolder.setAlpha(alpha); }
+        @Override public void setColorFilter(@Nullable ColorFilter colorFilter) {
+            paint.setColorFilter(colorFilter);
+            baseFolder.setColorFilter(colorFilter);
+        }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        @Override public int getIntrinsicWidth() { return 120; }
+        @Override public int getIntrinsicHeight() { return 100; }
+    }
 }

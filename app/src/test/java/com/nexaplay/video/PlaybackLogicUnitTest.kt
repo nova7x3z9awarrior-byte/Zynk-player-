@@ -744,7 +744,7 @@ class PlaybackLogicUnitTest {
             File("src/main/java/com/nexaplay/video/UiHelper.java"),
             File("app/src/main/java/com/nexaplay/video/UiHelper.java")
         ).first { it.exists() }.readText()
-        assertTrue(uiHelperJava.contains("setBackgroundResource(R.drawable.bg_sheet_dark)"))
+        assertTrue(uiHelperJava.contains("NexaTheme.topSheetShape(sheetColor, dp(ctx, 26))"))
         assertTrue(uiHelperJava.contains("setNavigationBarContrastEnforced(false)"))
     }
 

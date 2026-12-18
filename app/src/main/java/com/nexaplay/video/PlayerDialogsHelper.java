@@ -201,14 +201,14 @@ final class PlayerDialogsHelper {
 
         int accent = prefs.getAccentColor();
         int accentSoft = prefs.getAccentSoftColor();
-        int bandCount = Math.max(10, MediaPlayer.Equalizer.getBandCount());
+        int bandCount = NexaAudioFxHelper.safeEqBandCount();
         float[] curAmps = prefs.getEqBandAmps(bandCount);
         final float[] curPreAmp = {prefs.getEqPreAmp()};
         final int[] curPreset = {prefs.getEqPresetIndex()};
-        if (curPreset[0] > 0 && curPreset[0] <= MediaPlayer.Equalizer.getPresetCount()) {
-            MediaPlayer.Equalizer peq = MediaPlayer.Equalizer.createFromPreset(curPreset[0] - 1);
-            curPreAmp[0] = peq.getPreAmp();
-            for (int i = 0; i < bandCount; i++) curAmps[i] = peq.getAmp(i);
+        int presetCount = NexaAudioFxHelper.safeEqPresetCount();
+        if (curPreset[0] > 0 && curPreset[0] <= presetCount) {
+            float[] loaded = NexaAudioFxHelper.safeEqPresetBands(curPreset[0] - 1, bandCount, curPreAmp);
+            System.arraycopy(loaded, 0, curAmps, 0, Math.min(bandCount, loaded.length));
         }
 
         Switch swEnabled = root.findViewById(R.id.swEqEnabled);
@@ -259,7 +259,7 @@ final class PlayerDialogsHelper {
 
         for (int i = 0; i < bandCount; i++) {
             final int bandIdx = i;
-            float hz = MediaPlayer.Equalizer.getBandFrequency(i);
+            float hz = NexaAudioFxHelper.safeEqBandFrequency(i);
             String label = hz >= 1000f
                     ? String.format(Locale.US, "%.1fk", hz / 1000f).replace(".0k", "k")
                     : String.format(Locale.US, "%.0fHz", hz);
@@ -332,11 +332,11 @@ final class PlayerDialogsHelper {
         });
 
         root.findViewById(R.id.btnEqPresets).setOnClickListener(v -> {
-            int c = MediaPlayer.Equalizer.getPresetCount();
+            int c = NexaAudioFxHelper.safeEqPresetCount();
             ArrayList<String> customNames = prefs.getEqCustomPresetNames();
             ArrayList<String> labels = new ArrayList<>();
             labels.add("Off (Flat)");
-            for (int i = 0; i < c; i++) labels.add(MediaPlayer.Equalizer.getPresetName(i));
+            for (int i = 0; i < c; i++) labels.add(NexaAudioFxHelper.safeEqPresetName(i));
             for (String cn : customNames) labels.add("★ " + cn);
 
             AlertDialog presetDlg = UiHelper.showDialog(UiHelper.dialogBuilder(act)
@@ -352,9 +352,8 @@ final class PlayerDialogsHelper {
                             host.showHud("EQ: Flat");
                         } else if (w <= c) {
                             curPreset[0] = w;
-                            MediaPlayer.Equalizer eq = MediaPlayer.Equalizer.createFromPreset(w - 1);
-                            curPreAmp[0] = eq.getPreAmp();
-                            for (int i = 0; i < bandCount; i++) curAmps[i] = eq.getAmp(i);
+                            float[] loaded = NexaAudioFxHelper.safeEqPresetBands(w - 1, bandCount, curPreAmp);
+                            System.arraycopy(loaded, 0, curAmps, 0, Math.min(bandCount, loaded.length));
                             swEnabled.setChecked(true);
                             syncSliders.run();
                             prefs.setEqPresetIndex(w);

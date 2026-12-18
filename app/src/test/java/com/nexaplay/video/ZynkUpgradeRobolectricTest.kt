@@ -11,9 +11,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
@@ -260,20 +262,21 @@ class ZynkUpgradeRobolectricTest {
             File("src/main/AndroidManifest.xml"),
             File("app/src/main/AndroidManifest.xml")
         ).first { it.exists() }.readText()
-        assertFalse(manifest.contains("MANAGE_EXTERNAL_STORAGE"))
+        assertTrue(manifest.contains("MANAGE_EXTERNAL_STORAGE"))
         assertFalse(manifest.contains("requestLegacyExternalStorage"))
         assertFalse(manifest.contains("android.permission.INTERNET"))
+
+        val mainSrcCheck = listOf(
+            File("src/main/java/com/nexaplay/video/MainActivity.java"),
+            File("app/src/main/java/com/nexaplay/video/MainActivity.java")
+        ).first { it.exists() }.readText()
+        assertTrue(mainSrcCheck.contains("ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION"))
+        assertTrue(mainSrcCheck.contains("isExternalStorageManager"))
 
         val srcFiles = listOf(
             File("src/main/java/com/nexaplay/video"),
             File("app/src/main/java/com/nexaplay/video")
         ).first { it.isDirectory }.walkTopDown().filter { it.isFile }.toList()
-
-        for (f in srcFiles) {
-            val content = f.readText()
-            assertFalse("All Files Access ref in ${f.name}", content.contains("ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION"))
-            assertFalse("isExternalStorageManager ref in ${f.name}", content.contains("isExternalStorageManager"))
-        }
 
         val uiHelperSrc = srcFiles.first { it.name == "UiHelper.java" }.readText()
         assertTrue(uiHelperSrc.contains("showChoiceSheet("))
@@ -629,7 +632,7 @@ class ZynkUpgradeRobolectricTest {
         assertEquals(0, pm.decoderMode)
         assertFalse(pm.isGridView)
         assertEquals(1.0f, pm.defaultSpeed, 0.001f)
-        assertTrue(pm.isDarkMode)
+        assertEquals(PrefsManager.THEME_ADAPTIVE, pm.themeMode)
 
         assertTrue(pm.isFavorite(favPath))
         assertEquals(listOf(favPath), pm.getPlaylistPaths("Chill"))
@@ -1004,6 +1007,290 @@ class ZynkUpgradeRobolectricTest {
         NexaApp.suppressNextBackgroundLock()
         NexaApp.clearBackgroundLockSuppression()
         assertTrue(NexaApp.getSessionGeneration() >= 0L)
+    }
+
+    @Test
+    fun allFilesAccessDialogsAndPlaybackFallbackLogging_workAsDesigned() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = PrefsManager(ctx)
+        prefs.clearPlaybackErrorLog()
+        assertEquals("No playback errors recorded", prefs.playbackErrorLog)
+
+        // 1. Rolling playback error log keeps newest first and caps at 12
+        for (i in 1..15) {
+            prefs.recordPlaybackError("ERR_$i test detail")
+        }
+        val logText = prefs.playbackErrorLog
+        val lines = logText.split('\n')
+        assertEquals(12, lines.size)
+        assertTrue(lines[0].contains("ERR_15"))
+        assertFalse(logText.contains("ERR_1 test"))
+        prefs.clearPlaybackErrorLog()
+        assertEquals("No playback errors recorded", prefs.playbackErrorLog)
+
+        // 2. MediaStore URI resolution helper
+        val validItem = VideoItem().apply {
+            id = "12345"
+            path = "/storage/emulated/0/Movies/sample.mp4"
+            isVaultItem = false
+        }
+        val resolved = NexaPlaybackEngineHolder.resolveMediaStoreUri(validItem)
+        assertNotNull(resolved)
+        assertEquals("content://media/external/video/media/12345", resolved.toString())
+
+        val contentItem = VideoItem().apply {
+            id = "bad"
+            path = "content://media/external/video/media/99"
+            isVaultItem = false
+        }
+        assertEquals("content://media/external/video/media/99",
+            NexaPlaybackEngineHolder.resolveMediaStoreUri(contentItem).toString())
+
+        val vaultItem = VideoItem().apply {
+            id = "12345"
+            path = "zynk-vault://abc"
+            isVaultItem = true
+        }
+        assertNull(NexaPlaybackEngineHolder.resolveMediaStoreUri(vaultItem))
+        assertNull(NexaPlaybackEngineHolder.resolveMediaStoreUri(VideoItem().apply { id = "not_a_num" }))
+
+        // 3. Error classification & label helper
+        assertEquals("sample.mp4", PlayerActivity.safeMediaLabel("/storage/emulated/0/Movies/sample.mp4"))
+        assertEquals(
+            "File not found or was moved",
+            PlayerActivity.classifyExoErrorMessage(androidx.media3.common.PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND, null)
+        )
+        assertEquals(
+            "Storage permission denied for this video",
+            PlayerActivity.classifyExoErrorMessage(androidx.media3.common.PlaybackException.ERROR_CODE_IO_NO_PERMISSION, null)
+        )
+        assertEquals(
+            "Video format or codec not supported",
+            PlayerActivity.classifyExoErrorMessage(androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED, null)
+        )
+        assertEquals("Cannot decrypt or play private video", PlayerActivity.classifyVlcErrorMessage("vault_fd"))
+        assertEquals("Cannot read video from storage", PlayerActivity.classifyVlcErrorMessage("content_fd"))
+        assertEquals("File not found or cannot be read", PlayerActivity.classifyVlcErrorMessage("missing_file"))
+        assertEquals("Playback error — format not supported", PlayerActivity.classifyVlcErrorMessage("file"))
+
+        // 4. All Files Access popup & Why dialog are centered, borderless, Zynk-branded, and wired
+        val activity = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
+        var opened = false
+        var dismissed = false
+        val permDlg = UiHelper.showAllFilesAccessDialog(
+            activity,
+            prefs,
+            { opened = true },
+            { dismissed = true }
+        )
+        assertTrue(permDlg.isShowing)
+        assertEquals(android.view.Gravity.CENTER, permDlg.window?.attributes?.gravity)
+        val permBg = permDlg.window?.decorView?.background
+        assertTrue(permBg is android.graphics.drawable.GradientDrawable)
+        if (permBg is android.graphics.drawable.GradientDrawable) {
+            assertEquals(NexaTheme.surfaceElevated(prefs.isDarkMode), permBg.color?.defaultColor)
+        }
+        val permTexts = collectTexts(permDlg.window?.decorView)
+        assertTrue(permTexts.any { it.contains("To play video, audio & subtitle") })
+        assertTrue(permTexts.none { it.contains("MX Player", ignoreCase = true) })
+        permDlg.findViewById<android.view.View>(android.R.id.button1)?.performClick()
+        assertTrue(opened)
+        assertFalse(dismissed)
+
+        val permDlg2 = UiHelper.showAllFilesAccessDialog(
+            activity,
+            prefs,
+            { },
+            { dismissed = true }
+        )
+        permDlg2.findViewById<android.view.View>(android.R.id.button2)?.performClick()
+        assertTrue(dismissed)
+
+        val whyDlg = UiHelper.showWhyAllFilesDialog(activity, prefs)
+        assertTrue(whyDlg.isShowing)
+        assertEquals(android.view.Gravity.CENTER, whyDlg.window?.attributes?.gravity)
+        val whyTexts = collectTexts(whyDlg.window?.decorView)
+        assertTrue(whyTexts.any { it.contains("Zynk Player") })
+        assertTrue(whyTexts.none { it.contains("MX Player", ignoreCase = true) })
+        whyDlg.dismiss()
+
+        // 5. Layout & source sanity checks
+        val mainXml = listOf(
+            File("src/main/res/layout/activity_main.xml"),
+            File("app/src/main/res/layout/activity_main.xml")
+        ).first { it.exists() }.readText()
+        assertTrue(mainXml.contains("permissionEmptyContainer"))
+        assertTrue(mainXml.contains("Zynk Player requires"))
+        assertFalse(mainXml.contains("MX Player"))
+
+        val playerSrc = listOf(
+            File("src/main/java/com/nexaplay/video/PlayerActivity.java"),
+            File("app/src/main/java/com/nexaplay/video/PlayerActivity.java")
+        ).first { it.exists() }.readText()
+        assertTrue(playerSrc.contains("openFileDescriptor("))
+        assertTrue(playerSrc.contains("4500L"))
+        assertTrue(playerSrc.contains("recordPlaybackError("))
+        assertFalse(playerSrc.contains("if (hasStartedPlayback && mMediaPlayer.isPlaying())"))
+    }
+
+    @Test
+    fun eqQueueAndAdaptiveTheme_regressions() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = PrefsManager(ctx)
+
+        // 1. Safe Equalizer wrappers never throw UnsatisfiedLinkError without libvlc.so
+        val bands = NexaAudioFxHelper.safeEqBandCount()
+        assertEquals(10, bands)
+        assertTrue(NexaAudioFxHelper.safeEqBandFrequency(0) > 0f)
+        assertTrue(NexaAudioFxHelper.safeEqBandFrequency(9) > 1000f)
+        val presets = NexaAudioFxHelper.safeEqPresetCount()
+        assertTrue(presets >= 10)
+        assertTrue(NexaAudioFxHelper.safeEqPresetName(1).isNotBlank())
+        val preOut = floatArrayOf(0f)
+        val amps = NexaAudioFxHelper.safeEqPresetBands(1, bands, preOut)
+        assertEquals(bands, amps.size)
+
+        // 2. Adaptive theme is default and switches cleanly between Adaptive/Light/Dark
+        prefs.raw().edit().remove("theme_mode").remove("theme_dark_v3").commit()
+        assertEquals(PrefsManager.THEME_ADAPTIVE, prefs.themeMode)
+        assertEquals(
+            androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM,
+            prefs.appCompatNightMode
+        )
+
+        prefs.setThemeMode(PrefsManager.THEME_LIGHT)
+        assertEquals(PrefsManager.THEME_LIGHT, prefs.themeMode)
+        assertFalse(prefs.isDarkMode)
+        assertEquals(
+            androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO,
+            prefs.appCompatNightMode
+        )
+
+        prefs.setThemeMode(PrefsManager.THEME_DARK)
+        assertEquals(PrefsManager.THEME_DARK, prefs.themeMode)
+        assertTrue(prefs.isDarkMode)
+        assertEquals(
+            androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES,
+            prefs.appCompatNightMode
+        )
+
+        prefs.resetAll()
+        assertEquals(PrefsManager.THEME_ADAPTIVE, prefs.themeMode)
+        assertEquals(
+            androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM,
+            prefs.appCompatNightMode
+        )
+
+        // 3. Adaptive mode follows system uiMode configuration
+        val cfg = ctx.resources.configuration
+        val origUiMode = cfg.uiMode
+        try {
+            cfg.uiMode = (cfg.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+            assertTrue(prefs.isDarkMode)
+            cfg.uiMode = (cfg.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                android.content.res.Configuration.UI_MODE_NIGHT_NO
+            assertFalse(prefs.isDarkMode)
+        } finally {
+            cfg.uiMode = origUiMode
+        }
+
+        // 4. Me tab has no Dark Mode toggle; Settings uses App theme choice sheet; Queue uses RecyclerView
+        val mainXml = listOf(
+            File("src/main/res/layout/activity_main.xml"),
+            File("app/src/main/res/layout/activity_main.xml")
+        ).first { it.exists() }.readText()
+        assertFalse(mainXml.contains("rowMeDarkMode"))
+        assertFalse(mainXml.contains("meDarkModeSwitchHost"))
+
+        val settingsSrc = listOf(
+            File("src/main/java/com/nexaplay/video/SettingsActivity.java"),
+            File("app/src/main/java/com/nexaplay/video/SettingsActivity.java")
+        ).first { it.exists() }.readText()
+        assertTrue(settingsSrc.contains("\"App theme\""))
+        assertTrue(settingsSrc.contains("PrefsManager.THEME_NAMES"))
+
+        val overlaySrc = listOf(
+            File("src/main/java/com/nexaplay/video/PlayerOverlayHelper.java"),
+            File("app/src/main/java/com/nexaplay/video/PlayerOverlayHelper.java")
+        ).first { it.exists() }.readText()
+        assertTrue(overlaySrc.contains("new RecyclerView(act)"))
+        assertTrue(overlaySrc.contains("QueueEntry"))
+    }
+
+    @Test
+    fun bottomSheetNavColorAndDoubleBackExit_matchSpec() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val themedCtx = android.view.ContextThemeWrapper(ctx, R.style.AppTheme)
+
+        // 1. Sheet layouts use tight bottom padding so options sit directly above nav buttons
+        val sheetView = android.view.LayoutInflater.from(themedCtx).inflate(R.layout.sheet_actions, null)
+        assertEquals(UiHelper.dp(ctx, 6f), sheetView.paddingBottom)
+        val sortView = android.view.LayoutInflater.from(themedCtx).inflate(R.layout.dialog_sort, null)
+        assertEquals(UiHelper.dp(ctx, 8f), sortView.paddingBottom)
+
+        // 2. UiHelper bottom sheet surface matches Dark/Light sheet color behind the nav bar
+        val pm = PrefsManager(ctx)
+        pm.setThemeMode(PrefsManager.THEME_DARK)
+        val darkSheet = com.google.android.material.bottomsheet.BottomSheetDialog(themedCtx)
+        darkSheet.setContentView(sheetView)
+        UiHelper.setupBottomSheet(darkSheet)
+        val darkBg = darkSheet.findViewById<android.view.View>(com.google.android.material.R.id.design_bottom_sheet)!!.background as android.graphics.drawable.GradientDrawable
+        assertEquals(NexaTheme.surfaceElevated(true), darkBg.color!!.defaultColor)
+
+        pm.setThemeMode(PrefsManager.THEME_LIGHT)
+        val lightSheet = com.google.android.material.bottomsheet.BottomSheetDialog(themedCtx)
+        lightSheet.setContentView(android.view.LayoutInflater.from(themedCtx).inflate(R.layout.sheet_actions, null))
+        UiHelper.setupBottomSheet(lightSheet)
+        val lightBg = lightSheet.findViewById<android.view.View>(com.google.android.material.R.id.design_bottom_sheet)!!.background as android.graphics.drawable.GradientDrawable
+        assertEquals(NexaTheme.surfaceElevated(false), lightBg.color!!.defaultColor)
+
+        val uiHelperSrc = listOf(
+            File("src/main/java/com/nexaplay/video/UiHelper.java"),
+            File("app/src/main/java/com/nexaplay/video/UiHelper.java")
+        ).first { it.exists() }.readText()
+        assertTrue(uiHelperSrc.contains("w.setNavigationBarColor(landscape ? Color.TRANSPARENT : sheetColor)"))
+        assertTrue(uiHelperSrc.contains("container.setPadding(container.getPaddingLeft(), container.getPaddingTop(), container.getPaddingRight(), 0)"))
+        assertTrue(uiHelperSrc.contains("coordinator.setPadding(coordinator.getPaddingLeft(), coordinator.getPaddingTop(), coordinator.getPaddingRight(), 0)"))
+
+        // 3. Double-back exit pill exists in activity_main.xml with Zynk logo and exact label
+        val mainView = android.view.LayoutInflater.from(themedCtx).inflate(R.layout.activity_main, null)
+        val exitPill = mainView.findViewById<android.view.View>(R.id.exitToastPill)
+        val exitLogoBadge = mainView.findViewById<android.view.View>(R.id.exitToastLogoBadge)
+        val exitLogo = mainView.findViewById<android.widget.ImageView>(R.id.ivExitToastLogo)
+        val exitLabel = mainView.findViewById<android.widget.TextView>(R.id.tvExitToastLabel)
+        assertNotNull(exitPill)
+        assertNotNull(exitLogoBadge)
+        assertNotNull(exitLogo)
+        assertNotNull(exitLabel)
+        assertEquals(android.view.View.GONE, exitPill.visibility)
+        assertEquals("Tap again to exit app", exitLabel.text.toString())
+
+        // 4. First Back press on Home root shows the pill instead of immediately exiting
+        pm.setThemeMode(PrefsManager.THEME_DARK)
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val act = controller.get()
+        val actPill = act.findViewById<android.view.View>(R.id.exitToastPill)
+        assertEquals(android.view.View.GONE, actPill.visibility)
+        act.onBackPressed()
+        assertEquals(android.view.View.VISIBLE, actPill.visibility)
+        // Second Back press within window dismisses pill and moves task to back
+        act.onBackPressed()
+        assertEquals(android.view.View.GONE, actPill.visibility)
+        controller.destroy()
+    }
+
+    private fun collectTexts(root: android.view.View?): List<String> {
+        val out = mutableListOf<String>()
+        if (root == null) return out
+        if (root is android.widget.TextView && root.text != null) {
+            out.add(root.text.toString())
+        } else if (root is android.view.ViewGroup) {
+            for (i in 0 until root.childCount) {
+                out.addAll(collectTexts(root.getChildAt(i)))
+            }
+        }
+        return out
     }
 
     private fun containsSlice(haystack: ByteArray, needle: ByteArray): Boolean {

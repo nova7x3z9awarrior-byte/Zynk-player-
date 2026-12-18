@@ -30,6 +30,7 @@ public class NexaApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(new PrefsManager(this).getAppCompatNightMode());
         com.nexaplay.video.data.ZynkMediaRepository.getInstance(this).warmupAsync();
         MainActivity.preloadLibraryCacheAsync(this);
 

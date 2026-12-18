@@ -109,8 +109,7 @@ public class SettingsActivity extends AppCompatActivity {
                 .setMessage("Restore all Settings preferences to defaults? Favorites, playlists, history, and Private Vault will remain intact.")
                 .setPositiveButton("Reset", (d, w) -> {
                     prefs.resetAll();
-                    AppCompatDelegate.setDefaultNightMode(
-                            prefs.isDarkMode() ? AppCompatDelegate.MODE_NIGHT_YES : AppCompatDelegate.MODE_NIGHT_NO);
+                    AppCompatDelegate.setDefaultNightMode(prefs.getAppCompatNightMode());
                     MainActivity.markLibraryDirty();
                     applyThemeSurface();
                     buildRows();
@@ -231,10 +230,9 @@ public class SettingsActivity extends AppCompatActivity {
         addS(R.drawable.ic_speed, "Pitch preservation", "Keep natural voice tone when changing speed", prefs.isPitchPreserveSpeed(), v -> prefs.raw().edit().putBoolean("pitch_preserve", v).apply());
 
         addH("Display & Interface");
-        addS(R.drawable.ic_moon, "Dark Mode", "Switch between plain dark & light surfaces", prefs.isDarkMode(), v -> {
-            prefs.setDarkMode(v);
-            AppCompatDelegate.setDefaultNightMode(
-                    v ? AppCompatDelegate.MODE_NIGHT_YES : AppCompatDelegate.MODE_NIGHT_NO);
+        addC(R.drawable.ic_moon, "App theme", PrefsManager.THEME_NAMES, prefs.getThemeMode(), i -> {
+            prefs.setThemeMode(i);
+            AppCompatDelegate.setDefaultNightMode(prefs.getAppCompatNightMode());
             rebuildPreservingScroll();
         });
         addC(R.drawable.ic_customize, "Accent Color", PrefsManager.ACCENT_NAMES, prefs.getAccentIndex(), i -> {
@@ -372,10 +370,15 @@ public class SettingsActivity extends AppCompatActivity {
             }
         });
         addI(R.drawable.ic_info, "Offline Engine Info", "Zynk Player v3.0 • 100% Offline • LibVLC + MediaCodec");
-        addA(R.drawable.ic_info, "View last crash log", "Check diagnostic engine log", "View", () -> UiHelper.showDialog(UiHelper.dialogBuilder(this)
-                .setTitle("Last Crash Log")
-                .setMessage(prefs.getLastCrash())
-                .setPositiveButton("OK", null)));
+        addA(R.drawable.ic_info, "View diagnostic log", "Check crash & playback error log", "View", () -> {
+            String msg = "=== Last Crash ===\n" + prefs.getLastCrash()
+                    + "\n\n=== Recent Playback Errors ===\n" + prefs.getPlaybackErrorLog();
+            UiHelper.showDialog(UiHelper.dialogBuilder(this)
+                    .setTitle("Diagnostic Log")
+                    .setMessage(msg)
+                    .setPositiveButton("OK", null)
+                    .setNeutralButton("Clear Errors", (d, w) -> prefs.clearPlaybackErrorLog()));
+        });
 
         if (!currentQuery.trim().isEmpty()) {
             filterSettings(currentQuery);
