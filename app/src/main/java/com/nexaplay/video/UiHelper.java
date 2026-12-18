@@ -425,6 +425,7 @@ final class UiHelper {
             int sheetColor = NexaTheme.surfaceElevated(dark);
 
             WindowCompat.setDecorFitsSystemWindows(w, false);
+            w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
             w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
             if (Build.VERSION.SDK_INT < 35) {
                 w.setNavigationBarColor(landscape ? Color.TRANSPARENT : sheetColor);
@@ -436,17 +437,65 @@ final class UiHelper {
             if (controller != null) {
                 controller.setAppearanceLightNavigationBars(!dark);
             }
+            w.getDecorView().setFitsSystemWindows(false);
+
             View container = bs.findViewById(com.google.android.material.R.id.container);
-            if (container != null) {
-                container.setFitsSystemWindows(false);
-                container.setPadding(container.getPaddingLeft(), container.getPaddingTop(), container.getPaddingRight(), 0);
+            if (container instanceof FrameLayout) {
+                FrameLayout containerFl = (FrameLayout) container;
+                containerFl.setFitsSystemWindows(false);
+                containerFl.setBackgroundColor(Color.TRANSPARENT);
+                containerFl.setPadding(0, 0, 0, 0);
+                ViewCompat.setOnApplyWindowInsetsListener(containerFl, (v, insets) -> {
+                    v.setPadding(0, 0, 0, 0);
+                    int navBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
+                    updateSheetNavFill(containerFl, navBottom, sheetColor, !landscape);
+                    return insets;
+                });
+                WindowInsetsCompat rootInsets = ViewCompat.getRootWindowInsets(containerFl);
+                if (rootInsets != null) {
+                    int navBottom = rootInsets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
+                    updateSheetNavFill(containerFl, navBottom, sheetColor, !landscape);
+                }
+                ViewCompat.requestApplyInsets(containerFl);
             }
             View coordinator = bs.findViewById(com.google.android.material.R.id.coordinator);
             if (coordinator != null) {
                 coordinator.setFitsSystemWindows(false);
-                coordinator.setPadding(coordinator.getPaddingLeft(), coordinator.getPaddingTop(), coordinator.getPaddingRight(), 0);
+                coordinator.setBackgroundColor(Color.TRANSPARENT);
+                coordinator.setPadding(0, 0, 0, 0);
+                ViewCompat.setOnApplyWindowInsetsListener(coordinator, (v, insets) -> {
+                    v.setPadding(0, 0, 0, 0);
+                    return insets;
+                });
             }
         }
+    }
+
+    private static final String TAG_NAV_FILL = "zynk_sheet_nav_fill";
+
+    private static void updateSheetNavFill(FrameLayout container, int navBottom, int sheetColor, boolean show) {
+        View fill = container.findViewWithTag(TAG_NAV_FILL);
+        if (!show || navBottom <= 0) {
+            if (fill != null) fill.setVisibility(View.GONE);
+            return;
+        }
+        if (fill == null) {
+            fill = new View(container.getContext());
+            fill.setTag(TAG_NAV_FILL);
+            fill.setClickable(false);
+            fill.setFocusable(false);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, navBottom, Gravity.BOTTOM);
+            container.addView(fill, 0, lp);
+        } else {
+            ViewGroup.LayoutParams raw = fill.getLayoutParams();
+            if (raw != null && raw.height != navBottom) {
+                raw.height = navBottom;
+                fill.setLayoutParams(raw);
+            }
+        }
+        fill.setBackgroundColor(sheetColor);
+        fill.setVisibility(View.VISIBLE);
     }
 
     private static void applySheetPresentation(View sheet, boolean compactPlayer) {
@@ -493,8 +542,17 @@ final class UiHelper {
         ViewCompat.setOnApplyWindowInsetsListener(sheet, (v, insets) -> {
             int navBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
             v.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), navBottom);
+            if (!compactPlayer && v.getParent() instanceof View && ((View) v.getParent()).getParent() instanceof FrameLayout) {
+                FrameLayout cont = (FrameLayout) ((View) v.getParent()).getParent();
+                updateSheetNavFill(cont, navBottom, NexaTheme.surfaceElevated(dark), !landscape);
+            }
             return insets;
         });
+        WindowInsetsCompat immediateInsets = ViewCompat.getRootWindowInsets(sheet);
+        if (immediateInsets != null) {
+            int navBottom = immediateInsets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
+            sheet.setPadding(sheet.getPaddingLeft(), sheet.getPaddingTop(), sheet.getPaddingRight(), navBottom);
+        }
         ViewCompat.requestApplyInsets(sheet);
 
         try {
@@ -504,8 +562,39 @@ final class UiHelper {
             behavior.setFitToContents(true);
             behavior.setSkipCollapsed(true);
             behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+
+            if (!compactPlayer && !Boolean.TRUE.equals(sheet.getTag(R.id.sheetHandle))) {
+                sheet.setTag(R.id.sheetHandle, Boolean.TRUE);
+                behavior.addBottomSheetCallback(new BottomSheetBehavior.BottomSheetCallback() {
+                    @Override
+                    public void onStateChanged(@androidx.annotation.NonNull View bottomSheet, int newState) {
+                        if (newState == BottomSheetBehavior.STATE_HIDDEN) {
+                            View fill = findNavFillForSheet(bottomSheet);
+                            if (fill != null) fill.setVisibility(View.GONE);
+                        }
+                    }
+
+                    @Override
+                    public void onSlide(@androidx.annotation.NonNull View bottomSheet, float slideOffset) {
+                        View fill = findNavFillForSheet(bottomSheet);
+                        if (fill != null) {
+                            float clamped = Math.max(0f, Math.min(1f, 1f + slideOffset));
+                            fill.setAlpha(clamped);
+                        }
+                    }
+                });
+            }
         } catch (Exception ignored) {}
         sheet.requestLayout();
+    }
+
+    @Nullable
+    private static View findNavFillForSheet(View sheet) {
+        if (sheet != null && sheet.getParent() instanceof View && ((View) sheet.getParent()).getParent() instanceof FrameLayout) {
+            FrameLayout cont = (FrameLayout) ((View) sheet.getParent()).getParent();
+            return cont.findViewWithTag(TAG_NAV_FILL);
+        }
+        return null;
     }
 
     static void applyPlainSheetSurface(View root, boolean forceDark) {

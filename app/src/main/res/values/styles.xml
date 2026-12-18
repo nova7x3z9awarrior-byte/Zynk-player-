@@ -104,8 +104,12 @@
 
     <style name="NexaBottomSheetTheme" parent="Theme.MaterialComponents.BottomSheetDialog">
         <item name="enableEdgeToEdge">true</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="paddingBottomSystemWindowInsets">false</item>
         <item name="android:fontFamily">@font/inter</item>
     </style>
 </resources>

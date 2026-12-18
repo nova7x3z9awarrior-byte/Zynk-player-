@@ -624,6 +624,14 @@
                 android:overScrollMode="ifContentScrolls"
                 android:paddingTop="4dp"
                 android:paddingBottom="104dp" />
+
+            <com.nexaplay.video.SimpleFastScroller
+                android:id="@+id/fastScroller"
+                android:layout_width="26dp"
+                android:layout_height="match_parent"
+                android:layout_gravity="end"
+                android:paddingTop="6dp"
+                android:paddingBottom="104dp" />
         </FrameLayout>
 
         <LinearLayout
@@ -953,21 +961,21 @@
         android:layout_height="wrap_content"
         android:layout_alignParentBottom="true"
         android:layout_centerHorizontal="true"
-        android:layout_marginBottom="88dp"
+        android:layout_marginBottom="78dp"
         android:alpha="0"
         android:clickable="false"
-        android:elevation="12dp"
+        android:elevation="10dp"
         android:focusable="false"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="14dp"
-        android:paddingVertical="9dp"
+        android:paddingHorizontal="11dp"
+        android:paddingVertical="7dp"
         android:visibility="gone">
 
         <FrameLayout
             android:id="@+id/exitToastLogoBadge"
-            android:layout_width="20dp"
-            android:layout_height="20dp"
+            android:layout_width="16dp"
+            android:layout_height="16dp"
             android:clipToOutline="true">
 
             <ImageView
@@ -984,13 +992,13 @@
             android:id="@+id/tvExitToastLabel"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="9dp"
+            android:layout_marginStart="7dp"
             android:fontFamily="@font/inter"
             android:includeFontPadding="false"
             android:maxLines="1"
             android:text="@string/tap_again_to_exit"
             android:textColor="#F5F5F7"
-            android:textSize="13.5sp" />
+            android:textSize="12sp" />
     </LinearLayout>
 
     <LinearLayout

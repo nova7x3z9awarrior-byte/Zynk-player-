@@ -1250,19 +1250,44 @@ class ZynkUpgradeRobolectricTest {
             File("app/src/main/java/com/nexaplay/video/UiHelper.java")
         ).first { it.exists() }.readText()
         assertTrue(uiHelperSrc.contains("w.setNavigationBarColor(landscape ? Color.TRANSPARENT : sheetColor)"))
-        assertTrue(uiHelperSrc.contains("container.setPadding(container.getPaddingLeft(), container.getPaddingTop(), container.getPaddingRight(), 0)"))
-        assertTrue(uiHelperSrc.contains("coordinator.setPadding(coordinator.getPaddingLeft(), coordinator.getPaddingTop(), coordinator.getPaddingRight(), 0)"))
+        assertTrue(uiHelperSrc.contains("v.setPadding(0, 0, 0, 0);"))
+        assertTrue(uiHelperSrc.contains("zynk_sheet_nav_fill"))
 
-        // 3. Double-back exit pill exists in activity_main.xml with Zynk logo and exact label
+        // 2b. Dispatched navigation-bar inset fills zynk_sheet_nav_fill in both Dark and Light modes
+        val darkCont = darkSheet.findViewById<android.widget.FrameLayout>(com.google.android.material.R.id.container)!!
+        val navInsets = androidx.core.view.WindowInsetsCompat.Builder()
+            .setInsets(androidx.core.view.WindowInsetsCompat.Type.navigationBars(), androidx.core.graphics.Insets.of(0, 0, 0, 96))
+            .build()
+        androidx.core.view.ViewCompat.dispatchApplyWindowInsets(darkCont, navInsets)
+        val darkFill = darkCont.findViewWithTag<android.view.View>("zynk_sheet_nav_fill")
+        assertNotNull(darkFill)
+        assertEquals(android.view.View.VISIBLE, darkFill.visibility)
+        assertEquals(96, darkFill.layoutParams.height)
+        assertEquals(NexaTheme.surfaceElevated(true), (darkFill.background as android.graphics.drawable.ColorDrawable).color)
+
+        val lightCont = lightSheet.findViewById<android.widget.FrameLayout>(com.google.android.material.R.id.container)!!
+        androidx.core.view.ViewCompat.dispatchApplyWindowInsets(lightCont, navInsets)
+        val lightFill = lightCont.findViewWithTag<android.view.View>("zynk_sheet_nav_fill")
+        assertNotNull(lightFill)
+        assertEquals(android.view.View.VISIBLE, lightFill.visibility)
+        assertEquals(NexaTheme.surfaceElevated(false), (lightFill.background as android.graphics.drawable.ColorDrawable).color)
+
+        // 3. Double-back exit pill exists in activity_main.xml with sleek compact size, Zynk logo, and exact label
         val mainView = android.view.LayoutInflater.from(themedCtx).inflate(R.layout.activity_main, null)
         val exitPill = mainView.findViewById<android.view.View>(R.id.exitToastPill)
         val exitLogoBadge = mainView.findViewById<android.view.View>(R.id.exitToastLogoBadge)
         val exitLogo = mainView.findViewById<android.widget.ImageView>(R.id.ivExitToastLogo)
         val exitLabel = mainView.findViewById<android.widget.TextView>(R.id.tvExitToastLabel)
+        val fastScroller = mainView.findViewById<SimpleFastScroller>(R.id.fastScroller)
         assertNotNull(exitPill)
         assertNotNull(exitLogoBadge)
         assertNotNull(exitLogo)
         assertNotNull(exitLabel)
+        assertNotNull(fastScroller)
+        assertEquals(UiHelper.dp(ctx, 16f), exitLogoBadge.layoutParams.width)
+        assertEquals(UiHelper.dp(ctx, 16f), exitLogoBadge.layoutParams.height)
+        assertEquals(UiHelper.dp(ctx, 11f), exitPill.paddingLeft)
+        assertEquals(UiHelper.dp(ctx, 7f), exitPill.paddingTop)
         assertEquals(android.view.View.GONE, exitPill.visibility)
         assertEquals("Tap again to exit app", exitLabel.text.toString())
 
@@ -1271,6 +1296,9 @@ class ZynkUpgradeRobolectricTest {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val act = controller.get()
         val actPill = act.findViewById<android.view.View>(R.id.exitToastPill)
+        val actFastScroller = act.findViewById<SimpleFastScroller>(R.id.fastScroller)
+        assertNotNull(actFastScroller)
+        assertEquals(pm.accentColor, actFastScroller.currentAccentColor)
         assertEquals(android.view.View.GONE, actPill.visibility)
         act.onBackPressed()
         assertEquals(android.view.View.VISIBLE, actPill.visibility)

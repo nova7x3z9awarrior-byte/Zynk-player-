@@ -102,6 +102,7 @@ public class MainActivity extends AppCompatActivity {
     private View headerContainer, collapsibleHeader, subBarDivider, meHeaderDivider, bottomBar, bottomDivider, footerContainer, footerNavSpacer;
     private View exitToastPill, exitToastLogoBadge;
     private TextView tvExitToastLabel;
+    private SimpleFastScroller fastScroller;
     private long lastBackPressMs = 0L;
     private static final long EXIT_BACK_WINDOW_MS = 2000L;
     private final Runnable hideExitPillRunnable = this::hideExitToastPill;
@@ -338,6 +339,10 @@ public class MainActivity extends AppCompatActivity {
         homeCoordinator = findViewById(R.id.homeCoordinator);
         appBarLayout = findViewById(R.id.appBarLayout);
         recyclerView = findViewById(R.id.recyclerView);
+        fastScroller = findViewById(R.id.fastScroller);
+        if (fastScroller != null && recyclerView != null) {
+            fastScroller.attachToRecyclerView(recyclerView);
+        }
         pullRefreshHeader = findViewById(R.id.pullRefreshHeader);
         pullRefreshSpinner = findViewById(R.id.pullRefreshSpinner);
         tvPullRefresh = findViewById(R.id.tvPullRefresh);
@@ -1025,18 +1030,21 @@ public class MainActivity extends AppCompatActivity {
         if (footerNavSpacer != null) footerNavSpacer.setBackgroundColor(bgPlain);
         if (exitToastPill != null) {
             if (dark) {
-                exitToastPill.setBackground(NexaTheme.roundedStrokeShape(0xFF2B2B2E, 0xFF3E3E44, UiHelper.dp(this, 1), UiHelper.dp(this, 12)));
+                exitToastPill.setBackground(NexaTheme.roundedStrokeShape(0xFF2B2B2E, 0xFF3E3E44, UiHelper.dp(this, 1), UiHelper.dp(this, 10)));
             } else {
-                exitToastPill.setBackground(NexaTheme.roundedShape(0xFF1F1F22, UiHelper.dp(this, 12)));
+                exitToastPill.setBackground(NexaTheme.roundedShape(0xFF1F1F22, UiHelper.dp(this, 10)));
             }
         }
         if (exitToastLogoBadge != null) {
-            exitToastLogoBadge.setBackground(NexaTheme.roundedShape(0xFF222222, UiHelper.dp(this, 5)));
+            exitToastLogoBadge.setBackground(NexaTheme.roundedShape(0xFF222222, UiHelper.dp(this, 4)));
             exitToastLogoBadge.setClipToOutline(true);
         }
         if (tvExitToastLabel != null) {
             tvExitToastLabel.setTextColor(0xFFF5F5F7);
             tvExitToastLabel.setTypeface(NexaTheme.inter(this, 500));
+        }
+        if (fastScroller != null) {
+            fastScroller.applyTheme(dark, accent);
         }
         if (selectionActionBar != null) selectionActionBar.setBackgroundColor(elevated);
         if (selActionDivider != null) selActionDivider.setBackgroundColor(lineSubtle);
@@ -1215,6 +1223,9 @@ public class MainActivity extends AppCompatActivity {
                     ? lastSysInsets.bottom + UiHelper.dp(this, selActive ? 116 : 88)
                     : UiHelper.dp(this, selActive ? 116 : 96);
             recyclerView.setPadding(0, UiHelper.dp(this, 4), 0, bottomPad);
+            if (fastScroller != null) {
+                fastScroller.setPadding(0, UiHelper.dp(this, 6), 0, bottomPad);
+            }
         }
         if (fabResumePill != null && fabResumePill.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
             ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) fabResumePill.getLayoutParams();
@@ -1228,7 +1239,7 @@ public class MainActivity extends AppCompatActivity {
         }
         if (exitToastPill != null && exitToastPill.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
             ViewGroup.MarginLayoutParams elp = (ViewGroup.MarginLayoutParams) exitToastPill.getLayoutParams();
-            int targetBottom = lastSysInsets.bottom + UiHelper.dp(this, 88);
+            int targetBottom = lastSysInsets.bottom + UiHelper.dp(this, 78);
             if (elp.bottomMargin != targetBottom) {
                 elp.bottomMargin = targetBottom;
                 exitToastPill.setLayoutParams(elp);
